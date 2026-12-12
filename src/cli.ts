@@ -13,8 +13,9 @@ import { loadMcpRuntime } from './runtime/config.ts';
 import { McpStdioServer } from './runtime/mcp.ts';
 import { applyJoinBundle, createPairBundles, createPairInvitationFile, runJoinRequestInteractive, runPairAcceptInteractive } from './onboarding.ts';
 import { createIssuerKeyPair } from './mesh/identity.ts';
-import { manageRepositories } from './repositories.ts';
+import { interactiveRepositoryArguments, manageRepositories } from './repositories.ts';
 import { inspectRoute } from './network/route.ts';
+import { publicAgentMessage } from './runtime/agent.ts';
 
 const usage = [
   'Usage:',
@@ -39,7 +40,8 @@ const usage = [
   '  orangemesh agent use [cursor|codex|claude|copilot] [workspace]',
   '  orangemesh agent use-command [name] [executable] [workspace] [text|json|codex-jsonl] --verified [args...]',
   '  orangemesh agent disable',
-  '  orangemesh repo add [path] [--name alias] [--description text] [--allow username]',
+  '  orangemesh repo add [path] [--path path] [--path-name label] [--name alias] [--display-name name] [--description text] [--allow username]',
+  '  orangemesh repo add --interactive',
   '  orangemesh repo list',
   '  orangemesh repo remove [alias]',
   '  orangemesh peer ask [username] [prompt]',
@@ -314,6 +316,17 @@ async function runOrangeMeshCli(argumentsList: readonly string[]): Promise<void>
     return;
   }
   if (command === 'repo') {
+    if (commandArguments[0] === 'add' && (commandArguments[1] === '--interactive' || commandArguments.length === 1)) {
+      if (commandArguments.length > 2) throw new Error('Use --interactive without other options');
+      const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      const iterator = input[Symbol.asyncIterator]();
+      const ask = async (question: string): Promise<string> => { process.stdout.write(question); const answer = await iterator.next(); if (answer.done) throw new Error('Repository setup ended before completion'); return answer.value.trim(); };
+      try {
+        const args = await interactiveRepositoryArguments(ask);
+        manageRepositories(getDaemonConfigurationPath(), args);
+      } finally { input.close(); }
+      return;
+    }
     manageRepositories(getDaemonConfigurationPath(), commandArguments);
     return;
   }
@@ -459,7 +472,7 @@ async function runOrangeMeshCli(argumentsList: readonly string[]): Promise<void>
     try {
       await runtime.daemon.start();
       const result = await runtime.api.queryPeer({ username: username as string, capability: 'question', prompt: prompt as string, deadlineAt: new Date(Date.now() + 29 * 60 * 1000).toISOString() });
-      console.log(JSON.stringify(result, undefined, 2));
+      console.log(JSON.stringify(publicAgentMessage(result), undefined, 2));
     } finally {
       await runtime.daemon.stop();
       runtime.store.close();

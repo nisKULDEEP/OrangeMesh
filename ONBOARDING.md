@@ -30,14 +30,13 @@ adapter. The pairwise configuration stores one configured peer. Register each
 repository on the machine that will answer questions:
 
 ```sh
-cd /path/to/AFS
-orangemesh repo add --description "Approval Flow Service (AFS)"
+orangemesh repo add --interactive
 orangemesh repo list
 orangemesh agent use codex
 ```
 
-The registered directory, paired username, and folder-name alias are defaults;
-see `orangemesh --help` for `--name`, `--allow`, and other options. Restart the
+Enter the alias, display name, description, one or more named paths, and allowed peers.
+For non-interactive registration, see [the multi-path guide](docs/multi-path-repository-config.md). Restart the
 running runtime after configuration changes. The repository owner must approve
 which peer may access each repository and verify the provider's filesystem,
 process and egress controls.

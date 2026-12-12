@@ -64,7 +64,7 @@ guide requires a build that includes `repo add`.
 
 ## 2. Pair the two devices
 
-The example below has **Kuldeep** as the repository owner/listener and **Priya**
+The example below has **Owner** as the repository owner/listener and **Peer**
 as the teammate who will ask a question. Replace usernames and IP addresses with
 your own. Both peers must use the same TCP port. Use the private IP shown by:
 
@@ -78,17 +78,17 @@ On **each** device, initialize a local identity:
 orangemesh join request
 ```
 
-Example prompts on Kuldeep's machine (values are examples, not usable addresses):
+Example prompts on Owner's machine (values are examples, not usable addresses):
 
 ```text
-Verified username [computer-name]: Kuldeep
+Verified username [computer-name]: Owner
 Network: 1) Same private LAN  2) Same VPN network  3) Different routed private/VPN networks [1]: 3
-This machine private/local IPv4 address: <Kuldeep-private-IP>
+This machine private/local IPv4 address: <Owner-private-IP>
 Peer TCP port [43137]: 43137
 Transport mode [https] (https/outbound/session-listener): session-listener
 ```
 
-Priya enters `Priya`, her own private IP, the same port, and `outbound` as the
+Peer enters `Peer`, her own private IP, the same port, and `outbound` as the
 transport mode. Alternatively, choose `https` on both machines if both can accept
 inbound connections. The two machines must not use the same IP.
 
@@ -101,9 +101,9 @@ orangemesh pair invite
 Example output:
 
 ```text
-Created signed pair invitation for Kuldeep
+Created signed pair invitation for Owner
 Send only this public file to the peer: <home>/.orangemesh/pair-invite.json
-Peer fingerprint: <Kuldeep's certificate fingerprint>
+Peer fingerprint: <Owner's certificate fingerprint>
 ```
 
 Despite the output label `Peer fingerprint`, this is the **local** device's
@@ -120,7 +120,7 @@ fingerprint. Verify it with the other person over a separate trusted channel
 first. Example output after successful confirmation:
 
 ```text
-Paired Kuldeep with Priya
+Paired Owner with Peer
 Start with: orangemesh daemon <home>/.orangemesh/daemon.json
 ```
 
@@ -151,42 +151,41 @@ exchange the backup or its private keys. See [ONBOARDING.md](ONBOARDING.md).
 
 ## 3. Register the repositories you want to answer from
 
-On **Kuldeep's machine**, change into each approved local repository and add it:
+On the **owner's machine**, use interactive setup:
 
 ```sh
-cd /path/to/AFS
-orangemesh repo add --description "Approval Flow Service (AFS)"
-cd /path/to/TPM
-orangemesh repo add --description "Tenant Policy Manager (TPM), including Policy Registry"
+orangemesh repo add
+```
+
+Enter a project alias, display name, description, each path's label and local
+directory, and the allowed peer usernames. For automation, pass repeated paths
+and matching path names explicitly:
+
+```sh
+orangemesh repo add --name sample-project --display-name "Sample Project" \
+  --description "Two related components" \
+  --path /work/component-one --path /work/component-two \
+  --path-name component-one --path-name component-two \
+  --allow peer-user
 orangemesh repo list
+orangemesh repo remove sample-project
 ```
 
-Example output from the first command:
+Use values appropriate to your machine; the example names and paths are not
+built in. Each directory is authorized independently, and no common parent is
+added. `repo add` with no options prompts for the configuration; `--interactive` can also be used explicitly. For a one-path
+non-interactive shortcut, `repo add /path/to/project --name project-one --allow
+peer-user` remains available. `--allow` may be repeated. Restart the daemon or
+MCP process after changes. Removal affects configuration only.
 
-```text
-Added repository afs for Priya. Restart the daemon to apply changes.
-```
-
-The current directory is the repository root, its folder name becomes a
-lowercase alias, and the configured paired username is allowed by default. A
-description is optional but makes selection more reliable. Set explicit values
-when needed:
-
-```sh
-orangemesh repo add /path/to/AFS --name afs --description "Approval Flow Service" --allow Priya
-orangemesh repo remove afs
-```
-
-`--allow` may be repeated for different usernames. If no paired peer is
-configured, `--allow` is required. Registration changes `daemon.json`; it does
-not edit the repository. Removal removes the config entry, **not** the files.
-Restart the local daemon or MCP process after changing the registry. If Priya
-also wants to answer questions from her repositories, she must register those
-on her own machine too.
+Existing one-root configurations continue to work and are normalized in memory.
+The next successful `repo add` or `repo remove` writes them in the new `paths`
+format while preserving allowed users. Back up your configuration before editing.
+See [multi-path configuration](docs/multi-path-repository-config.md).
 
 ## 4. Select the answering agent
 
-On **Kuldeep's machine**, install and authenticate a supported provider CLI,
+On **Owner's machine**, install and authenticate a supported provider CLI,
 then select it:
 
 ```sh
@@ -208,7 +207,7 @@ for custom provider and process bridge options.
 
 ## 5. Start the listener and ask a question
 
-On **Kuldeep's listener machine**, start OrangeMesh and keep it running:
+On **Owner's listener machine**, start OrangeMesh and keep it running:
 
 ```sh
 orangemesh daemon
@@ -220,11 +219,11 @@ Expected startup message:
 OrangeMesh daemon started with peer routing and local agent connector
 ```
 
-On **Priya's outbound machine**, with no local OrangeMesh daemon or MCP process
+On **Peer's outbound machine**, with no local OrangeMesh daemon or MCP process
 already running, ask the paired username:
 
 ```sh
-orangemesh peer ask Kuldeep "How does the AFS finance approval flow work?"
+orangemesh peer ask Owner "How does sample-project work?"
 ```
 
 `peer ask` starts its own temporary local runtime and prints a JSON record. An
@@ -235,7 +234,7 @@ illustrative successful result contains fields like:
   "state": "succeeded",
   "result": {
     "answer": "The approval flow is described in docs/approvals.md ...",
-    "context": { "repository": "afs", "branch": "feature/approvals", "status": "working tree clean" }
+    "context": { "repository": "project-one", "branch": "feature/approvals", "status": "working tree clean" }
   }
 }
 ```
@@ -249,8 +248,9 @@ as an answer.
 
 The provider call has two stages: an agent selects an alias using the question
 and descriptions visible to that peer; OrangeMesh verifies that alias against
-local access rules; a second call answers in the selected repository. Routing
-is model-based and may be uncertain or wrong. Provider prompts and working
+local access rules; the answerer runs separately in each configured path of the
+selected project. Answers are returned after all paths finish rather than streamed.
+Routing is model-based and may be uncertain or wrong. Provider prompts and working
 directories are **not** filesystem or network isolation; enforce and verify those
 controls independently. The lower-level process bridge and synthetic connector do
 not use this repository router.

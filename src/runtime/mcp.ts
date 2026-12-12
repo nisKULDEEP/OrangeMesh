@@ -6,7 +6,7 @@ import { TaskService } from './service.ts';
 import type { TaskActor, TaskKind, TaskRecord, TaskRequest } from './tasks.ts';
 import { RemoteTaskClient } from './remote.ts';
 import type { RemoteTaskRecord } from './remote.ts';
-import type { AgentCapability, AgentMessageRecord, AgentQueryRequest, RemoteAgentClient } from './agent.ts';
+import { publicAgentMessage, type AgentCapability, type AgentMessageRecord, type AgentQueryRequest, type RemoteAgentClient } from './agent.ts';
 
 const MCP_VERSION = '2025-06-18';
 const MAX_LINE_LENGTH = 256 * 1024;
@@ -303,7 +303,7 @@ export class McpStdioServer {
         result = this.api.discoverAgent(requireText(requireRecord(args, 'arguments are required').username, 'username', 128));
         break;
       case 'peer_query':
-        result = await this.api.queryPeer(peerQueryInput(args));
+        result = publicAgentMessage(await this.api.queryPeer(peerQueryInput(args)));
         break;
       case 'ask_agent':
         result = publicTask(await this.api.submit('question', taskInput(args)));

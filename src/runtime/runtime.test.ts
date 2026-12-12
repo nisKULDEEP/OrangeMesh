@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { BlockList } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -14,14 +14,14 @@ import { McpStdioServer, LocalMcpApi } from './mcp.ts';
 import { RepositoryPolicy } from './repository.ts';
 import { TaskService } from './service.ts';
 import { RepositoryRoutingConnector } from './routing.ts';
-import { manageRepositories } from '../repositories.ts';
+import { interactiveRepositoryArguments, manageRepositories } from '../repositories.ts';
 import { TaskStore, type TaskActor } from './tasks.ts';
 import { DisabledAdapter, SyntheticReadAdapter, validateAdapterResult } from '../adapters/adapter.ts';
 import { createTaskRpcHandler } from './remote.ts';
 import { LocalProcessAdapter } from '../adapters/process.ts';
 import { createMeshRpcServer, requestMeshRpc } from '../mesh/rpc.ts';
 import type { ProbeConfiguration } from '../network/network.ts';
-import { AgentBroker, AgentMessageStore, ProcessAgentConnector, ProviderAgentConnector, SyntheticAgentConnector } from './agent.ts';
+import { AgentBroker, AgentMessageStore, ProcessAgentConnector, ProviderAgentConnector, SyntheticAgentConnector, publicAgentMessage } from './agent.ts';
 
 const actor: TaskActor = { username: 'alice', deviceId: 'device-alice' };
 const loopback = '127.0.0.1';
@@ -121,7 +121,7 @@ test('adapter boundary rejects escaping references, redacts sensitive output, an
   const safe = validateAdapterResult({ answer: 'token=abc123 at C:\\private\\file.txt', references: [] });
   assert.match(safe.answer, /\[redacted\]/);
   assert.doesNotMatch(safe.answer, /C:\\private/);
-  await assert.rejects(() => new DisabledAdapter().execute({ actor, repository: { alias: 'demo', root: 'C:\\private' }, prompt: 'read' }, new AbortController().signal), (error: unknown) => error instanceof MeshProtocolError && error.code === 'ADAPTER_DISABLED');
+  await assert.rejects(() => new DisabledAdapter().execute({ actor, repository: { alias: 'demo', root: 'C:\\private', paths: [{ name: 'demo', path: 'C:\\private' }] }, prompt: 'read' }, new AbortController().signal), (error: unknown) => error instanceof MeshProtocolError && error.code === 'ADAPTER_DISABLED');
 });
 
 test('remote task RPC binds the peer certificate to the configured principal', async () => {
@@ -241,19 +241,19 @@ test('local process adapter runs only fixed local controls and returns structure
   const setup = repository();
   const script = "process.stdin.resume(); process.stdin.on('end',()=>process.stdout.write(JSON.stringify({answer:'fixed adapter',references:[]})))";
   const adapter = new LocalProcessAdapter({ controlsVerified: true, executable: process.execPath, fixedArguments: ['-e', script], environment: {}, timeoutMs: 10_000 });
-  const result = await adapter.execute({ actor, repository: { alias: 'demo', root: setup.path }, prompt: 'safe prompt' }, new AbortController().signal);
+  const result = await adapter.execute({ actor, repository: { alias: 'demo', root: setup.path, paths: [{ name: 'demo', path: setup.path }] }, prompt: 'safe prompt' }, new AbortController().signal);
   assert.equal(result.answer, 'fixed adapter');
 });
 
 
 test('repository routing restricts choices and rejects invalid or unauthorized model selections', async () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-routing-')));
-  const afs = join(base, 'afs'); const tpm = join(base, 'tpm'); mkdirSync(afs); mkdirSync(tpm);
+  const firstRoot = join(base, 'project-one'); const secondRoot = join(base, 'example-project'); mkdirSync(firstRoot); mkdirSync(secondRoot);
   const policy = new RepositoryPolicy([
-    { alias: 'afs', root: afs, description: 'Finance approvals', allowedUsernames: ['alice'] },
-    { alias: 'tpm', root: tpm, description: 'Talent management', allowedUsernames: ['bob'] },
+    { alias: 'project-one', root: firstRoot, description: 'Finance approvals', allowedUsernames: ['alice'] },
+    { alias: 'example-project', root: secondRoot, description: 'Talent management', allowedUsernames: ['bob'] },
   ]);
-  let route = '{"repository":"afs"}'; let seen = ''; let chosen = ''; let calls = 0;
+  let route = '{"repository":"project-one"}'; let seen = ''; let chosen = ''; let calls = 0;
   const router = { async query(input: { prompt: string }) { seen = input.prompt; return { answer: route }; } };
   const connector = new RepositoryRoutingConnector(policy, router, (root) => {
     chosen = root; calls += 1;
@@ -261,9 +261,9 @@ test('repository routing restricts choices and rejects invalid or unauthorized m
   });
   const input = { requestId: 'request', requester: actor, capability: 'question' as const, prompt: 'How do finance approvals work?', deadlineAt: new Date(Date.now() + 10_000).toISOString() };
   const answer = await connector.query(input, new AbortController().signal);
-  assert.equal(answer.context?.repository, 'afs'); assert.equal(chosen, afs); assert.equal(calls, 1);
-  assert.match(seen, /Finance approvals/); assert.doesNotMatch(seen, /Talent management/); assert.equal(seen.includes(afs), false);
-  for (const invalid of ['{"repository":"tpm"}', '{"repository":"/tmp/elsewhere"}', '{"repository":null}', 'not JSON']) {
+  assert.equal(answer.context?.repository, 'project-one'); assert.equal(chosen, firstRoot); assert.equal(calls, 1);
+  assert.match(seen, /Finance approvals/); assert.doesNotMatch(seen, /Talent management/); assert.equal(seen.includes(firstRoot), false);
+  for (const invalid of ['{"repository":"example-project"}', '{"repository":"/tmp/elsewhere"}', '{"repository":null}', 'not JSON']) {
     route = invalid;
     assert.match((await connector.query(input, new AbortController().signal)).answer, /could not identify/);
   }
@@ -275,40 +275,134 @@ test('repository routing restricts choices and rejects invalid or unauthorized m
 
 test('repository registration adds a local directory for the paired peer and removes it by alias', () => {
   const directory = mkdtempSync(join(tmpdir(), 'orangemesh-registry-'));
-  const repo = join(directory, 'AFS'); mkdirSync(repo);
+  const repo = join(directory, 'PROJECT-ONE'); mkdirSync(repo);
   const config = join(directory, 'daemon.json');
   writeFileSync(config, JSON.stringify({ peerUsername: 'alice', repositories: [] }));
   manageRepositories(config, ['add', repo, '--description', 'Finance approvals']);
-  const added = JSON.parse(readFileSync(config, 'utf8')) as { repositories: Array<{ alias: string; root: string; allowedUsernames: string[]; description: string }> };
-  assert.equal(added.repositories[0]?.alias, 'afs'); assert.equal(added.repositories[0]?.root, realpathSync(repo));
+  const added = JSON.parse(readFileSync(config, 'utf8')) as { repositories: Array<{ alias: string; paths: Array<{ name: string; path: string }>; allowedUsernames: string[]; description: string }> };
+  assert.equal(added.repositories[0]?.alias, 'project-one'); assert.equal(added.repositories[0]?.paths[0]?.path, realpathSync(repo));
   assert.deepEqual(added.repositories[0]?.allowedUsernames, ['alice']); assert.equal(added.repositories[0]?.description, 'Finance approvals');
-  assert.throws(() => manageRepositories(config, ['add', repo]), /already registered/);
-  manageRepositories(config, ['remove', 'afs']);
+  assert.throws(() => manageRepositories(config, ['add', repo]), /duplicated|already registered/);
+  manageRepositories(config, ['remove', 'project-one']);
   assert.deepEqual((JSON.parse(readFileSync(config, 'utf8')) as { repositories: unknown[] }).repositories, []);
   rmSync(directory, { recursive: true, force: true });
 });
 
 test('two provider processes route a peer question into the registered repository', async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-provider-routing-')));
-  const repo = join(directory, 'afs'); mkdirSync(repo);
-  const policy = new RepositoryPolicy([{ alias: 'afs', root: repo, description: 'Finance approvals', allowedUsernames: ['alice'] }]);
-  const script = `const prompt = process.argv[1]; if (prompt.startsWith('Select the one repository')) console.log(JSON.stringify({repository:'afs'})); else console.log(process.cwd().endsWith('/afs') || process.cwd().endsWith('\\\\afs') ? 'Answered from AFS' : 'Wrong workspace');`;
+  const repo = join(directory, 'project-one'); mkdirSync(repo);
+  const policy = new RepositoryPolicy([{ alias: 'project-one', root: repo, description: 'Finance approvals', allowedUsernames: ['alice'] }]);
+  const script = `const prompt = process.argv[1]; if (prompt.startsWith('Select the one repository')) console.log(JSON.stringify({repository:'project-one'})); else console.log(process.cwd().endsWith('/project-one') || process.cwd().endsWith('\\\\project-one') ? 'Answered from project-one' : 'Wrong workspace');`;
   const provider = (workingDirectory: string): ProviderAgentConnector => new ProviderAgentConnector({ controlsVerified: true, executable: process.execPath, fixedArguments: ['-e', script, '{prompt}'], outputFormat: 'text', workingDirectory });
   const routing = new RepositoryRoutingConnector(policy, provider(directory), provider);
   const result = await routing.query({ requestId: 'request', requester: actor, capability: 'question', prompt: 'What is the finance approval flow?', deadlineAt: new Date(Date.now() + 10_000).toISOString() }, new AbortController().signal);
-  assert.equal(result.answer, 'Answered from AFS'); assert.equal(result.context?.repository, 'afs');
+  assert.equal(result.answer, 'Answered from project-one'); assert.equal(result.context?.repository, 'project-one');
   rmSync(directory, { recursive: true, force: true });
 });
 
 test('project routing reports the selected current branch and changed worktree', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-branch-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  execFileSync('git', ['init', '-b', 'feat/policy-manager-v2', root], { stdio: 'ignore' });
+  execFileSync('git', ['init', '-b', 'feat/fixture-component', root], { stdio: 'ignore' });
   execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'fixture'], { stdio: 'ignore' });
   writeFileSync(join(root, 'new-file.txt'), 'fixture');
-  const policy = new RepositoryPolicy([{ alias: 'tpm', root, description: 'Tenant Policy Manager; includes Policy Registry', allowedUsernames: ['alice'] }]);
-  const router = { async query() { return { answer: '{"repository":"tpm"}' }; } };
+  const policy = new RepositoryPolicy([{ alias: 'example-project', root, description: 'Example component with a secondary module', allowedUsernames: ['alice'] }]);
+  const router = { async query() { return { answer: '{"repository":"example-project"}' }; } };
   const connector = new RepositoryRoutingConnector(policy, router, () => ({ async query() { return { answer: 'Found policy context.' }; } }));
-  const result = await connector.query({ requestId: 'request', requester: actor, capability: 'question', prompt: 'How does Policy Registry work?', deadlineAt: new Date(Date.now() + 10000).toISOString() }, new AbortController().signal);
-  assert.deepEqual(result.context, { repository: 'tpm', branch: 'feat/policy-manager-v2', status: 'working tree has changes' });
+  const result = await connector.query({ requestId: 'request', requester: actor, capability: 'question', prompt: 'How does the secondary module work?', deadlineAt: new Date(Date.now() + 10000).toISOString() }, new AbortController().signal);
+  assert.deepEqual(result.context, { repository: 'example-project', branch: 'feat/fixture-component', status: 'working tree has changes' });
+});
+
+test('a multi-path project routes to each explicitly authorized sibling and reports per-path context', async (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'mesh-multipath-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const a = join(base, 'component-a'); const b = join(base, 'component-b'); const other = join(base, 'unapproved');
+  for (const [index, dir] of [a, b, other].entries()) {
+    mkdirSync(dir); execFileSync('git', ['init', '-b', `fixture-${index}`, dir], { stdio: 'ignore' });
+    execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'fixture'], { stdio: 'ignore' });
+  }
+  writeFileSync(join(a, 'feature.txt'), 'component one'); writeFileSync(join(b, 'feature.txt'), 'component two'); writeFileSync(join(other, 'private.txt'), 'private fixture');
+  const policy = new RepositoryPolicy([{ alias: 'sample', displayName: 'Sample Project', paths: [{ name: 'one', path: a }, { name: 'two', path: b }], allowedUsernames: ['alice'], access: 'read-only' }]);
+  const repository = policy.authorize(actor, 'sample', 'read');
+  assert.equal(policy.resolveReadPath(repository, 'feature.txt', 'one'), join(a, 'feature.txt'));
+  assert.equal(policy.resolveReadPath(repository, 'feature.txt', 'two'), join(b, 'feature.txt'));
+  assert.throws(() => policy.resolveReadPath(repository, '../unapproved/private.txt', 'one'), /escapes/);
+  assert.throws(() => policy.resolveReadPath(repository, 'private.txt', 'unapproved'), /not configured/);
+  assert.throws(() => policy.resolveReadPath(repository, 'feature.txt'), /path name is required/);
+  assert.throws(() => policy.authorize({ username: 'denied', deviceId: 'test-device' }, 'sample', 'read'), /not authorized/);
+  try {
+    symlinkSync(join(other, 'private.txt'), join(a, 'escape.txt'));
+    assert.throws(() => policy.resolveReadPath(repository, 'escape.txt', 'one'), /symlink escapes/);
+  } catch (error: unknown) {
+    if (!(error instanceof Error && 'code' in error && (error.code === 'EPERM' || error.code === 'EACCES'))) throw error;
+  }
+  const seen: string[] = [];
+  const router = { async query() { return { answer: '{"repository":"sample"}' }; } };
+  const connector = new RepositoryRoutingConnector(policy, router, (root) => ({ async query() { seen.push(root); return { answer: `Found ${readFileSync(join(root, 'feature.txt'), 'utf8')}` }; } }));
+  const store = new AgentMessageStore(':memory:');
+  const broker = new AgentBroker(store, connector, ['question']);
+  const response = await broker.query(actor, { capability: 'question', prompt: 'Explain the project', deadlineAt: new Date(Date.now() + 10000).toISOString() });
+  assert.deepEqual(seen, [a, b]); assert.match(response.result!.answer, /component one/); assert.match(response.result!.answer, /component two/);
+  assert.equal(response.result?.context?.paths?.length, 2);
+  assert.deepEqual(response.result?.context?.paths?.map((item) => item.name), ['one', 'two']);
+  assert.deepEqual(response.result?.context?.paths?.map((item) => item.branch), ['fixture-0', 'fixture-1']);
+  assert.ok(response.result?.context?.paths?.every((item) => item.status === 'working tree has changes'));
+  assert.equal(JSON.stringify(response.result).includes(base), false);
+  store.close();
+  const missing = join(base, 'missing');
+  assert.throws(() => new RepositoryPolicy([{ alias: 'x', paths: [{ name: 'bad', path: missing }], allowedUsernames: ['alice'] }]), /not found/);
+  assert.throws(() => new RepositoryPolicy([{ alias: 'x', paths: [{ name: 'one', path: a }, { name: 'two', path: a }], allowedUsernames: ['alice'] }]), /duplicate or overlap/);
+  assert.throws(() => new RepositoryPolicy([{ alias: 'x', paths: [{ name: 'parent', path: base }, { name: 'one', path: a }], allowedUsernames: ['alice'] }]), /duplicate or overlap/);
+  const invalidRouter = new RepositoryRoutingConnector(policy, { async query() { return { answer: JSON.stringify({ repository: a }) }; } }, () => { throw new Error('must not invoke answerer'); });
+  assert.match((await invalidRouter.query({ requestId: 'x', requester: actor, capability: 'question', prompt: 'question', deadlineAt: new Date(Date.now() + 10000).toISOString() }, new AbortController().signal)).answer, /could not identify/);
+});
+
+test('repository CLI migrates legacy roots while adding named sibling paths', (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'mesh-migrate-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const legacy = join(base, 'old'); const first = join(base, 'first'); const second = join(base, 'second');
+  for (const path of [legacy, first, second]) mkdirSync(path);
+  const configPath = join(base, 'daemon.json');
+  writeFileSync(configPath, JSON.stringify({ repositories: [{ alias: 'legacy', root: legacy, allowedUsernames: ['alice'] }] }));
+  manageRepositories(configPath, ['add', '--name', 'sample', '--display-name', 'Sample Project', '--description', 'Two components', '--path', first, '--path', second, '--path-name', 'first', '--path-name', 'second', '--allow', 'alice']);
+  const config = JSON.parse(readFileSync(configPath, 'utf8')) as { repositories: Array<{ root?: string; paths: Array<{ name: string; path: string }>; allowedUsernames: string[] }> };
+  assert.equal(config.repositories[0]?.root, undefined); assert.deepEqual(config.repositories[0]?.paths, [{ name: 'old', path: legacy }]);
+  assert.deepEqual(config.repositories[0]?.allowedUsernames, ['alice']); assert.deepEqual(config.repositories[1]?.paths.map((p) => p.name), ['first', 'second']);
+  manageRepositories(configPath, ['remove', 'sample']);
+  assert.equal(readFileSync(join(base, 'daemon.json'), 'utf8').includes('"sample"'), false);
+  assert.ok(realpathSync(first)); assert.ok(realpathSync(second));
+});
+
+
+test('peer response strips requester identity and redacts common local secrets', async () => {
+  const store = new AgentMessageStore(':memory:');
+  const connector = { async query() { return { answer: 'token=fixture-secret /private/fixture/file -----BEGIN PRIVATE KEY-----\nfixture-private-material\n-----END PRIVATE KEY-----' }; } };
+  const broker = new AgentBroker(store, connector, ['question']);
+  const result = await broker.query({ username: 'fixture-user', deviceId: 'fixture-device' }, { capability: 'question', prompt: 'status', deadlineAt: new Date(Date.now() + 10000).toISOString() });
+  const serialized = JSON.stringify(publicAgentMessage(result));
+  for (const secret of ['fixture-user', 'fixture-device', 'fixture-secret', '/private/fixture', 'fixture-private-material']) assert.equal(serialized.includes(secret), false);
+  store.close();
+});
+
+
+test('multi-path delegated tasks invoke the adapter separately for each approved path', async (t) => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'mesh-task-paths-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const first = join(base, 'one'); const second = join(base, 'two'); mkdirSync(first); mkdirSync(second);
+  const policy = new RepositoryPolicy([{ alias: 'sample', paths: [{ name: 'one', path: first }, { name: 'two', path: second }], allowedUsernames: ['alice'] }]);
+  const seen: string[] = []; const store = new TaskStore(':memory:');
+  const service = new TaskService(store, policy, { async execute(context) { seen.push(context.repository.root); return { answer: 'Checked', references: [{ path: 'README.md' }] }; } });
+  const task = service.submit(actor, { kind: 'question', repoAlias: 'sample', prompt: 'Describe', deadlineAt: new Date(Date.now() + 10000).toISOString() });
+  await service.waitForIdle();
+  const result = service.status(actor, task.taskId);
+  assert.deepEqual(seen, [first, second]); assert.equal(result.state, 'succeeded');
+  assert.deepEqual(result.result?.references.map((item) => item.path), ['one/README.md', 'two/README.md']);
+  store.close();
+});
+
+
+test('interactive repository setup captures multiple labels, paths, and users', async () => {
+  const answers = ['sample', 'Sample Project', 'Two components', 'one', '/example/one', 'y', 'two', '/example/two', 'n', 'peer-a, peer-b'];
+  const args = await interactiveRepositoryArguments(async () => { const answer = answers.shift(); assert.notEqual(answer, undefined); return answer as string; });
+  assert.deepEqual(args, ['add', '--name', 'sample', '--display-name', 'Sample Project', '--description', 'Two components', '--path', '/example/one', '--path-name', 'one', '--path', '/example/two', '--path-name', 'two', '--allow', 'peer-a', '--allow', 'peer-b']);
 });

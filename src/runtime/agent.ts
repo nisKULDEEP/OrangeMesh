@@ -22,6 +22,8 @@ export interface AgentQueryRequest {
 export interface AgentContext {
   readonly project?: string;
   readonly repository?: string;
+  readonly displayName?: string;
+  readonly paths?: readonly { name: string; branch: string; status: string }[];
   readonly branch?: string;
   readonly status?: string;
 }
@@ -143,6 +145,8 @@ function safeLabel(value: unknown, name: string): string | undefined {
 
 function redact(value: string): string {
   return value
+    .replace(/-----BEGIN (?:[A-Z ]* )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z ]* )?PRIVATE KEY-----/g, '[private-key-redacted]')
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b/g, '[credential-redacted]')
     .replace(/([A-Za-z]:\\[^\s"']+|\/[^\s"']+)/g, '[local-path-redacted]')
     .replace(/(bearer\s+)[A-Za-z0-9._-]+/gi, '$1[redacted]')
     .replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[redacted]');
@@ -156,11 +160,26 @@ export function validateAgentResult(value: unknown): AgentQueryResult {
     if (!isRecord(value.context)) throw new MeshProtocolError('INVALID_REQUEST', 'agent context is invalid');
     const project = safeLabel(value.context.project, 'context project');
     const repository = safeLabel(value.context.repository, 'context repository');
+    const displayName = safeLabel(value.context.displayName, 'context displayName');
+    let paths: { name: string; branch: string; status: string }[] | undefined;
+    if (value.context.paths !== undefined) {
+      if (!Array.isArray(value.context.paths) || value.context.paths.length === 0 || value.context.paths.length > 16) throw new MeshProtocolError('INVALID_REQUEST', 'context paths are invalid');
+      paths = value.context.paths.map((item: unknown) => {
+        if (!isRecord(item)) throw new MeshProtocolError('INVALID_REQUEST', 'context path is invalid');
+        const name = safeLabel(item.name, 'context path name');
+        const itemBranch = safeLabel(item.branch, 'context path branch');
+        const itemStatus = safeLabel(item.status, 'context path status');
+        if (name === undefined || itemBranch === undefined || itemStatus === undefined) throw new MeshProtocolError('INVALID_REQUEST', 'context path is incomplete');
+        return { name, branch: itemBranch, status: itemStatus };
+      });
+    }
     const branch = safeLabel(value.context.branch, 'context branch');
     const status = safeLabel(value.context.status, 'context status');
     context = {
       ...(project === undefined ? {} : { project }),
       ...(repository === undefined ? {} : { repository }),
+      ...(displayName === undefined ? {} : { displayName }),
+      ...(paths === undefined ? {} : { paths }),
       ...(branch === undefined ? {} : { branch }),
       ...(status === undefined ? {} : { status }),
     };
@@ -630,7 +649,6 @@ export class RemoteAgentClient {
 export function publicAgentMessage(record: AgentMessageRecord): Record<string, unknown> {
   return {
     requestId: record.requestId,
-    requester: record.requester,
     capability: record.capability,
     prompt: record.prompt,
     deadlineAt: record.deadlineAt,

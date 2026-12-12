@@ -1,7 +1,7 @@
 import { MeshProtocolError } from '../mesh/protocol.ts';
 import { RepositoryPolicy } from './repository.ts';
 import { TaskStore, type TaskActor, type TaskRecord, type TaskRequest } from './tasks.ts';
-import type { ReadOnlyAdapter } from '../adapters/adapter.ts';
+import { validateAdapterResult, type ReadOnlyAdapter } from '../adapters/adapter.ts';
 
 export interface TaskServiceOptions {
   readonly maxConcurrent?: number;
@@ -75,7 +75,16 @@ export class TaskService {
     const timer = setTimeout(() => controller.abort(), Math.max(1, remaining));
     try {
       const repository = this.repositories.authorize(record.requester, record.repoAlias, 'read');
-      const result = await this.adapter.execute({ actor: record.requester, repository, prompt: record.prompt }, controller.signal);
+      const results = [];
+      for (const path of repository.paths) {
+        if (controller.signal.aborted) throw new MeshProtocolError('DEADLINE_EXCEEDED', 'task was cancelled');
+        const result = await this.adapter.execute({ actor: record.requester, repository: { ...repository, root: path.path, paths: [path] }, prompt: record.prompt }, controller.signal);
+        results.push({ path, result });
+      }
+      const result = results.length === 1 ? results[0]!.result : validateAdapterResult({
+        answer: results.map((item) => `[${item.path.name}]\n${item.result.answer}`).join('\n\n'),
+        references: results.flatMap((item) => item.result.references.map((reference) => ({ ...reference, path: `${item.path.name}/${reference.path}` }))),
+      });
       if (controller.signal.aborted) {
         this.store.fail(record.taskId, 'DEADLINE_EXCEEDED');
       } else {

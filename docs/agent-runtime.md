@@ -16,7 +16,8 @@ The runtime provides the task boundary, local agent broker, and one local MCP re
   "repositories": [
     {
       "alias": "agent-mesh",
-      "root": "C:\\work\\agent-mesh",
+      "paths": [{ "name": "component", "path": "/work/example-component" }],
+      "access": "read-only",
       "allowedUsernames": ["alice"]
     }
   ]
@@ -52,8 +53,7 @@ orangemesh agent register ~/.orangemesh/daemon.json bridge /absolute/path/to/cod
 
 The selected provider is a local process. OrangeMesh discovers the selected
 headless CLI and routes each peer question using descriptions of repositories
-authorized for that peer. The selected alias is validated locally, and a second
-call runs without a shell in that repository. Invalid or unclear selections
+authorized for that peer. The selected alias is validated locally, and separate answering calls run without a shell in each configured path. Invalid or unclear selections
 return a fallback. Provider execution parses bounded output and stores
 incoming/outgoing agent messages in local native SQLite. The lower-level bridge connector instead
 receives one bounded JSON query on stdin and returns one JSON answer on stdout.
@@ -62,8 +62,8 @@ authenticated peer session.
 
 The eight tools are `discover_agents`, `discover_agent`, `peer_query`, `ask_agent`, `delegate_task`, `get_task_status`, `get_task_result`, and `cancel_task`. `peer_query` requires a verified peer username and prompt but no repository alias. Task tools require a verified `username`, plus a repository alias and prompt. Both paths are bounded, persisted in Node 24's native SQLite, and owned by the authenticated local or remote device.
 
-Register repositories with `orangemesh repo add` from their directory, optionally
-using `--description` and `--allow`. Use `orangemesh repo list` and
+Register projects interactively with `orangemesh repo add`, or provide repeated
+`--path` and `--path-name` options as described in [the multi-path guide](multi-path-repository-config.md). Use `orangemesh repo list` and
 `orangemesh repo remove <alias>` to manage them. Restart the daemon after edits.
 An onboarding-generated configuration may start with `"repositories": []`.
 That permits peer discovery and connection setup while keeping all repository

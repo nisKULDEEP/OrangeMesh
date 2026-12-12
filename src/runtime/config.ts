@@ -147,7 +147,16 @@ function readPhase2Config(configurationPath: string): Phase2ConfigFile {
     if (!isObject(entry) || !Array.isArray(entry.allowedUsernames)) throw new MeshProtocolError('INVALID_REQUEST', 'repository rule is invalid');
     repositories.push({
       alias: requiredString(entry.alias, 'repository alias'),
-      root: configuredPath(configurationPath, requiredString(entry.root, 'repository root')),
+      ...(entry.root === undefined ? {} : { root: configuredPath(configurationPath, requiredString(entry.root, 'repository root')) }),
+      ...(entry.paths === undefined ? {} : { paths: (() => {
+        if (!Array.isArray(entry.paths)) throw new MeshProtocolError('INVALID_REQUEST', 'repository paths must be an array');
+        return entry.paths.map((item: unknown) => {
+          if (!isObject(item)) throw new MeshProtocolError('INVALID_REQUEST', 'repository path is invalid');
+          return { name: requiredString(item.name, 'path name'), path: configuredPath(configurationPath, requiredString(item.path, 'repository path')), ...(item.description === undefined ? {} : { description: requiredString(item.description, 'path description') }) };
+        });
+      })() }),
+      ...(entry.displayName === undefined ? {} : { displayName: requiredString(entry.displayName, 'display name') }),
+      ...(entry.access === undefined ? {} : { access: (() => { if (entry.access !== 'read-only') throw new MeshProtocolError('REPOSITORY_DENIED', 'repository access must be read-only'); return 'read-only' as const; })() }),
       allowedUsernames: entry.allowedUsernames.map((username: unknown) => requiredString(username, 'allowed username')),
       ...(entry.description === undefined ? {} : { description: requiredString(entry.description, 'repository description') }),
     });

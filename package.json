@@ -1,0 +1,39 @@
+{
+  "name": "orangemesh",
+  "version": "1.0.0-beta.1",
+  "description": "Explicit private-endpoint communication for coding agents",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "orangemesh": "./dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "phase0/README.md",
+    "phase1/README.md",
+    "phase2/README.md",
+    "phase3/README.md",
+    "phase5/README.md",
+    "ONBOARDING.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE",
+    "ARCHITECTURE.md",
+    "PLAN.md"
+  ],
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
+  "scripts": {
+    "orangemesh": "node cli.ts",
+    "phase0": "node cli.ts phase0",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --test phase0/phase0.test.ts phase1/phase1.test.ts phase2/phase2.test.ts",
+    "prepack": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.3",
+    "typescript": "5.9.3"
+  }
+}

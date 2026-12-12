@@ -1,0 +1,10 @@
+{
+  "localAddress": "192.168.0.8",
+  "peerAddress": "192.168.0.5",
+  "port": 43137,
+  "allowedPeerAddresses": ["192.168.0.5"],
+  "certFile": "office.pem",
+  "keyFile": "office.key",
+  "peerCertFile": "mac.pem",
+  "peerFingerprintFile": "mac.sha256"
+}

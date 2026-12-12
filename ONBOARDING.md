@@ -3,7 +3,7 @@
 For the complete current workflow—including prerequisites, installation,
 repository registration, provider setup, a two-person invite/accept example,
 and a first peer question—follow the [README setup guide](README.md#before-you-start).
-The steps below clarify pairing and advanced options.
+The [second-device checklist and setup-agent procedure](README.md#second-device-checklist-and-instructions-for-setup-agents) lists the exact information, files, and recovery steps. The steps below clarify pairing and advanced options.
 
 ## Pairing and network requirements
 

@@ -34,6 +34,113 @@ OrangeMesh cannot be relied on to know it. Put agreed context in the repository.
 `AGENTS.md` or other project documentation is useful; a repository can still be
 registered without it.
 
+## Second-device checklist and instructions for setup agents
+
+Use this checklist on **each device**. An AI agent helping with setup should
+inspect the local state first, ask the person for missing values, and wait for
+their answers or for the other person to exchange an invitation. Do not invent
+usernames, IPs, fingerprints, access permissions, or assume a connection exists.
+
+### Information and access needed
+
+- [ ] **OrangeMesh source or package:** access to this public GitHub repository
+  or an approved tarball. A GitHub account is not required to clone a public
+  repository; it is needed if the source is private or the hosting service
+  otherwise requires authentication. Both devices must use the same tested
+  commit/build. Confirm with `git rev-parse HEAD` in a source checkout; an older
+  tarball may have the same version number.
+- [ ] **Local prerequisites:** Node.js 24.12+ and below 25, npm, Git and OpenSSL
+  3; an authenticated, supported coding-agent CLI on each device that will
+  answer questions; and an MCP-capable client if the person wants to ask from
+  their coding assistant. Verify provider login and approved filesystem and
+  egress controls on the answering device.
+- [ ] **Each person's OrangeMesh username:** a local name selected during
+  `join request`. Obtain the other person's exact username so it can be
+  recognized in the invitation and used in queries and repository access rules.
+  It need not be a GitHub username. Pairing authenticates the locally confirmed
+  device keys; it does not independently prove a person's corporate identity.
+- [ ] **Network settings:** each device's own private/VPN IPv4 address, a
+  reachable approved route between the devices, the same TCP port (default
+  `43137`), the selected interface, and firewall permission. Agree which device
+  is `session-listener` and which is `outbound`, or use `https` on both when
+  both accept inbound connections. Do not use public IPs or a relay. Obtain
+  network approval and ask the other person for their endpoint if needed.
+- [ ] **Public invitations and fingerprints:** each device creates its own
+  identity and `pair-invite.json`. Exchange the two invitation files through an
+  approved channel. Each person separately communicates their own SHA-256 TLS
+  certificate fingerprint through a second trusted channel; compare that value
+  with the fingerprint displayed when accepting their invitation. The invitation
+  already contains the public identity key, public TLS certificate, endpoint,
+  port and mode; no separate public-key file is normally needed. Fingerprints
+  copied only from the invitation do not provide independent verification.
+- [ ] **Repository access on the answering machine:** the owner registers the
+  local project path(s), descriptions, and the requester's exact OrangeMesh
+  username. The requester does not need a backend checkout or the owner's local
+  path. Pairing alone does not authorize repository access.
+
+### What is created locally and what to exchange
+
+| Item | Created on | Action |
+| --- | --- | --- |
+| `identity.json`, `local.key` | Each device during `join request` | Private identity and TLS key. Keep on that device; never send them or paste their contents into an AI chat. |
+| `local.pem`, `join-request.json` | Each device during `join request` | Local certificate and request material. The pairwise flow uses them locally; the signed invitation carries the public material needed by the peer. |
+| `pair-invite.json` | Each device during `pair invite` | Public signed invitation. Send to the intended peer over an approved channel. Treat usernames, device IDs and private-network addresses in it as operational information. |
+| SHA-256 certificate fingerprint | Shown during local setup/invitation | Communicate your own fingerprint separately and verify the peer's displayed fingerprint against their independently supplied value. |
+| `pair.json`, `peer.pem`, `peer.sha256`, `transport.json`, `daemon.json` | Each device during successful `pair accept` | Created **locally** from the two invitations and local identity. Do not ask the peer for their `pair.json` or copy theirs over. |
+| Daemon token, agent config, provider/GitHub credentials | Local device | Keep local. Never exchange tokens, credentials or private keys as pairing artifacts. |
+
+The output of `pair invite` currently labels the local fingerprint as `Peer
+fingerprint`. It is the fingerprint of the invitation's **owner**. When accepting
+the other person's invitation, the command displays that other person's
+fingerprint for independent confirmation. Invitations expire after 15 minutes;
+coordinate the exchange promptly. If one is expired or mismatched, stop and
+coordinate a fresh invitation; do not bypass verification.
+
+### Agent procedure when setup information or files are missing
+
+1. **Inspect, don't overwrite.** Check installed tool versions, the checked-out
+   commit, candidate interfaces and whether the local `.orangemesh` directory
+   has already been initialized. Check file presence without printing the
+   contents of private keys, tokens, identity files, or credentials. On macOS/
+   Linux the directory is `~/.orangemesh`; on Windows it is
+   `%USERPROFILE%\.orangemesh`.
+2. **Ask the local person** for their intended OrangeMesh username and their
+   selected private/VPN IPv4 address. Ask both people to agree on port, transport
+   roles and an approved route. Do not choose a VPN address or open firewall rules
+   based solely on a guess.
+3. If local initialization has not begun, guide the person through
+   `orangemesh join request` and `orangemesh pair invite`. If local identity or
+   request files already exist, do not run initialization blindly: it refuses to
+   overwrite them. Preserve existing files and determine whether the existing
+   request can be finished. An incomplete or expired setup may require a
+   carefully backed-up reset; ask the local person before moving or replacing
+   any existing configuration.
+4. **If the peer invitation is missing**, ask the local person to contact the
+   intended peer and obtain that peer's `pair-invite.json` through an approved
+   channel. Have each person independently share their own fingerprint over a
+   separate trusted channel. Never ask either person for their private key,
+   `identity.json`, daemon token, or another person's `pair.json`.
+5. **If local `pair.json` is missing and setup is otherwise complete**, run
+   `orangemesh pair accept /path/to/peer-pair-invite.json` against the received
+   invitation. The person must verify and enter the independently confirmed
+   peer fingerprint. Each peer must accept the other's invitation on their own
+   device. If a prior acceptance partially created files or reports that files
+   already exist, stop and investigate; do not delete or overwrite them blindly.
+   `pair.json` is generated by this step; it is not downloaded from the peer.
+6. Verify local `pair.json`, `transport.json`, and `daemon.json` exist; run
+   `orangemesh route check` and confirm the shown interface is approved. The
+   route check alone does not establish that the peer is online or the port is
+   reachable. On the answering device, register permitted repository paths and
+   select a provider. Start the listener and perform the first peer question as
+   described below. Check that the answer reports a successful state and relevant
+   repository context; report failures rather than claiming the peers connected.
+
+A CLI command, an MCP server and a standalone daemon each start a local runtime.
+Run only one at a time per device/configuration. For Claude or another coding
+client, finish pairing first and use the local MCP registration in step 6 below;
+client availability and permissions must be checked on that device. A real
+cross-device VPN and client integration test is still required for each setup.
+
 ## 1. Install on both machines
 
 Clone the repository and build the same commit on both machines:

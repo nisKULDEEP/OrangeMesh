@@ -15,7 +15,9 @@ when both can accept inbound traffic, or `session-listener` on the inbound
 listener and `outbound` on the other device.
 
 Each person runs `orangemesh join request` using their own username, IP, port,
-and transport mode, followed by `orangemesh pair invite`. Exchange the resulting
+and transport mode. For different routed private/VPN networks choose option 3;
+the choice does not configure the route. Then run `orangemesh pair invite`.
+Exchange the resulting
 public `pair-invite.json` files, save each received file under a different name,
 and run `orangemesh pair accept /path/to/peer-invite.json` on each machine.
 Verify the displayed certificate fingerprint independently before typing it to
@@ -29,7 +31,7 @@ repository on the machine that will answer questions:
 
 ```sh
 cd /path/to/AFS
-orangemesh repo add --description "Finance and approval workflows"
+orangemesh repo add --description "Approval Flow Service (AFS)"
 orangemesh repo list
 orangemesh agent use codex
 ```
@@ -73,3 +75,21 @@ an approved channel. Never send `identity.json`, `local.key`, local daemon token
 provider credentials, or repository files as part of pairing. An IP address alone
 does not authorize access. Public internet discovery, NAT traversal, and relays
 are not supported.
+
+## Routed VPN verification and reconnect
+
+After pairing, run `orangemesh route check` on both devices. Confirm the selected
+OS interface is approved for the peer IP. This command checks configured IPs,
+certificate IP SANs and fingerprints, the port value, and the selected route's
+interface; it does not prove the port is reachable or enforce corporate policy.
+Follow [the network probe](docs/network-probe.md) for an authenticated TCP check.
+
+A disconnect may interrupt in-flight work. Existing pairing files remain in
+place; the session reconnects or listener rebinds when the same configured IP
+and port are available again. If either IP changes, its certificate IP SAN no
+longer matches. The current CLI requires a fresh certificate and invitation,
+mutual re-pairing, and re-registration of repositories. There is no in-place
+IP rotation command: securely back up each `.orangemesh` directory, then run
+`join request`, `pair invite`, and mutual `pair accept` again. Keep the backup
+private because it contains keys. Do not silently change the signed endpoint or
+copy old private keys between devices.

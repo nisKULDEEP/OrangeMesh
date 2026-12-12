@@ -48,6 +48,6 @@ export class RepositoryRoutingConnector implements AgentConnector {
     const branch = firstLine?.startsWith('## ') === true ? firstLine.slice(3).split('...')[0] : undefined;
     const validBranch = branch !== undefined && branch.length > 0 && branch.length <= 256 && !/[\u0000-\u001f\u007f]/.test(branch) ? branch : undefined;
     const status = git.status === 0 ? (git.stdout.split('\n').slice(1).some((line) => line.trim() !== '') ? 'working tree has changes' : 'working tree clean') : undefined;
-    return { answer: result.answer, context: { repository: alias, ...(validBranch === undefined ? {} : { branch: validBranch }), ...(status === undefined ? {} : { status }) } };
+    return { answer: result.answer, context: { repository: alias, branch: validBranch ?? 'unknown', status: status ?? 'unavailable' } };
   }
 }

@@ -137,7 +137,7 @@ export function createMeshRpcServer(configuration: ProbeConfiguration, handler: 
   server.prependListener('secureConnection', (socket: TLSSocket) => {
     if (!socket.authorized || socket.getPeerCertificate().fingerprint256 !== configuration.peerFingerprint) socket.destroy();
   });
-  server.once('listening', () => {
+  server.on('listening', () => {
     const monitor = setInterval(() => {
       if (!hasConfiguredLocalAddress(configuration)) {
         server.close();

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
 import { BlockList, isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -99,14 +100,16 @@ export function loadProbeConfiguration(configurationPath: string): ProbeConfigur
   if (!/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(peerFingerprint)) {
     throw new Error('Expected the verified peer SHA-256 certificate fingerprint');
   }
-  return {
-    ...networkSettings,
-    approvedAddresses,
-    peerFingerprint,
-    localCertificate: readConfiguredFile('certFile'),
-    localPrivateKey: readConfiguredFile('keyFile'),
-    peerCertificate: readConfiguredFile('peerCertFile'),
-  };
+  const localCertificate = readConfiguredFile('certFile');
+  const localPrivateKey = readConfiguredFile('keyFile');
+  const peerCertificate = readConfiguredFile('peerCertFile');
+  const local = new X509Certificate(localCertificate);
+  const peer = new X509Certificate(peerCertificate);
+  if (local.checkIP(networkSettings.localAddress) === undefined || peer.checkIP(networkSettings.peerAddress) === undefined) {
+    throw new Error('Configured IP does not match certificate IP SAN; obtain a new certificate and invitation for an address change');
+  }
+  if (peer.fingerprint256 !== peerFingerprint) throw new Error('Peer certificate fingerprint mismatch');
+  return { ...networkSettings, approvedAddresses, peerFingerprint, localCertificate, localPrivateKey, peerCertificate };
 }
 
 export function hasConfiguredLocalAddress(

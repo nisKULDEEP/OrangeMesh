@@ -82,6 +82,7 @@ Example prompts on Kuldeep's machine (values are examples, not usable addresses)
 
 ```text
 Verified username [computer-name]: Kuldeep
+Network: 1) Same private LAN  2) Same VPN network  3) Different routed private/VPN networks [1]: 3
 This machine private/local IPv4 address: <Kuldeep-private-IP>
 Peer TCP port [43137]: 43137
 Transport mode [https] (https/outbound/session-listener): session-listener
@@ -91,7 +92,7 @@ Priya enters `Priya`, her own private IP, the same port, and `outbound` as the
 transport mode. Alternatively, choose `https` on both machines if both can accept
 inbound connections. The two machines must not use the same IP.
 
-Each device then creates its own signed public invitation:
+Option 3 covers distinct routed private/VPN networks; selecting it does not configure or approve a route. Each device then creates its own signed public invitation:
 
 ```sh
 orangemesh pair invite
@@ -129,15 +130,34 @@ configuration with an empty repository list. It currently configures **one
 peer**, rather than a multi-peer contact list. For additional detail and other
 onboarding options, see [ONBOARDING.md](ONBOARDING.md).
 
+### Check the routed connection
+
+After both peers accept the invitations, run `orangemesh route check` on each
+machine. It checks the configured local and peer IPs, certificate IP SANs and
+fingerprint, configured port, and OS-selected interface. Confirm the displayed
+interface is the approved VPN/private route. This check does not prove TCP
+reachability, firewall permission, or organizational policy compliance. Use the
+[network probe](docs/network-probe.md) to check authenticated TCP reachability.
+The command reports a snapshot and does not enforce routing changes continuously.
+
+A brief VPN outage can interrupt requests. The persistent session retries after
+the original configured addresses return; listener rebinding also requires the
+same local IP and port to become available. Pairing files are not deleted. If a
+VPN IP changes, the pinned IP certificate and invitation are no longer valid:
+create a new certificate and invitation and re-pair both sides. The current CLI
+has no automatic IP-update flow: securely back up each existing `.orangemesh`
+configuration, initialize and pair again, and re-register repositories. Never
+exchange the backup or its private keys. See [ONBOARDING.md](ONBOARDING.md).
+
 ## 3. Register the repositories you want to answer from
 
 On **Kuldeep's machine**, change into each approved local repository and add it:
 
 ```sh
 cd /path/to/AFS
-orangemesh repo add --description "Finance and approval workflows"
+orangemesh repo add --description "Approval Flow Service (AFS)"
 cd /path/to/TPM
-orangemesh repo add --description "Talent and performance management"
+orangemesh repo add --description "Tenant Policy Manager (TPM), including Policy Registry"
 orangemesh repo list
 ```
 
@@ -153,7 +173,7 @@ description is optional but makes selection more reliable. Set explicit values
 when needed:
 
 ```sh
-orangemesh repo add /path/to/AFS --name afs --description "Finance workflows" --allow Priya
+orangemesh repo add /path/to/AFS --name afs --description "Approval Flow Service" --allow Priya
 orangemesh repo remove afs
 ```
 

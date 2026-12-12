@@ -268,6 +268,10 @@ export async function connectMeshRpcSession(
         validatePeerCertificate(socket, configuration);
         const session = new MeshRpcSession(socket, handler, socket.getPeerCertificate().fingerprint256);
         session.start();
+        const monitor = setInterval(() => {
+          if (!hasConfiguredLocalAddress(configuration)) session.close(new Error('Configured local address is no longer available'));
+        }, 500);
+        session.onClose(() => clearInterval(monitor));
         resolve(session);
       } catch (error: unknown) {
         socket.destroy();
@@ -311,7 +315,7 @@ export function createMeshRpcSessionServer(
       return;
     }
   });
-  server.once('listening', () => {
+  server.on('listening', () => {
     const monitor = setInterval(() => {
       if (!hasConfiguredLocalAddress(configuration)) {
         server.close();

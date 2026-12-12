@@ -73,8 +73,9 @@ function validateInvitationShape(value: unknown): PairInvitation {
   if (!fingerprintPattern.test(localFingerprint)) throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair invitation fingerprint is invalid');
   try { createPublicKey(publicKeyPem); } catch { throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair invitation public key is invalid'); }
   try {
-    if (new X509Certificate(localCertificatePem).fingerprint256 !== localFingerprint) throw new Error('fingerprint mismatch');
-  } catch { throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair invitation certificate is invalid or does not match its fingerprint'); }
+    const certificate = new X509Certificate(localCertificatePem);
+    if (certificate.fingerprint256 !== localFingerprint || certificate.checkIP(localAddress) === undefined) throw new Error('fingerprint or IP SAN mismatch');
+  } catch { throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair invitation certificate is invalid or does not match its fingerprint or IP SAN'); }
   const issued = parseTime(issuedAt, 'issuedAt');
   const expires = parseTime(expiresAt, 'expiresAt');
   if (expires <= issued || expires - issued > maxInvitationLifetimeMs) throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair invitation lifetime is invalid');
@@ -122,6 +123,12 @@ export function trustedDeviceFromPairInvitation(invitation: PairInvitation, now 
   return { username: verified.username, deviceId: verified.deviceId, publicKeyPem: verified.publicKeyPem, issuedAt: verified.issuedAt, expiresAt: verified.expiresAt };
 }
 
+export function areTransportModesCompatible(local: PairInvitation['transportMode'], peer: PairInvitation['transportMode']): boolean {
+  return (local === 'https' && peer === 'https') ||
+    (local === 'outbound' && peer === 'session-listener') ||
+    (local === 'session-listener' && peer === 'outbound');
+}
+
 export function parsePairRecord(value: unknown, now = Date.now()): PairRecord {
   const input = record(value, 'pair record');
   if (input.v !== 1 || input.kind !== 'orangemesh.pair') throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair record version is invalid');
@@ -129,9 +136,6 @@ export function parsePairRecord(value: unknown, now = Date.now()): PairRecord {
   const peer = verifyPairInvitation(input.peer, now, false);
   if (local.deviceId === peer.deviceId || local.localAddress === peer.localAddress) throw new MeshProtocolError('IDENTITY_REJECTED', 'Pair record devices or endpoints are not distinct');
   if (local.port !== peer.port) throw new MeshProtocolError('ENDPOINT_POLICY_REJECTED', 'Pair record ports do not match');
-  const compatible = local.transportMode === peer.transportMode ||
-    (local.transportMode === 'outbound' && peer.transportMode === 'session-listener') ||
-    (local.transportMode === 'session-listener' && peer.transportMode === 'outbound');
-  if (!compatible) throw new MeshProtocolError('ENDPOINT_POLICY_REJECTED', 'Pair record transport modes are incompatible');
+  if (!areTransportModesCompatible(local.transportMode, peer.transportMode)) throw new MeshProtocolError('ENDPOINT_POLICY_REJECTED', 'Pair record transport modes are incompatible');
   return { v: 1, kind: 'orangemesh.pair', local, peer };
 }

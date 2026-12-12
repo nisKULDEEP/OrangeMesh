@@ -14,6 +14,7 @@ import { McpStdioServer } from './runtime/mcp.ts';
 import { applyJoinBundle, createPairBundles, createPairInvitationFile, runJoinRequestInteractive, runPairAcceptInteractive } from './onboarding.ts';
 import { createIssuerKeyPair } from './mesh/identity.ts';
 import { manageRepositories } from './repositories.ts';
+import { inspectRoute } from './network/route.ts';
 
 const usage = [
   'Usage:',
@@ -22,6 +23,7 @@ const usage = [
   '  orangemesh probe interfaces',
   '  orangemesh probe listen [config.json]',
   '  orangemesh probe ping [config.json]',
+  '  orangemesh route check [transport.json]',
   '  OrangeMesh onboarding and operations:',
   '  orangemesh identity generate [username] [identity.json]',
   '  orangemesh identity enroll [identity.json] [issuer-key.pem] [enrollment.json]',
@@ -304,6 +306,11 @@ async function runOrangeMeshCli(argumentsList: readonly string[]): Promise<void>
   }
   if (command === 'probe') {
     await runProbeCommand(commandArguments);
+    return;
+  }
+  if (command === 'route' && commandArguments[0] === 'check' && commandArguments.length <= 2) {
+    const path = commandArguments[1] === undefined ? join(homedir(), '.orangemesh', 'transport.json') : resolve(commandArguments[1]);
+    console.log(JSON.stringify(inspectRoute(loadProbeConfiguration(path)), undefined, 2));
     return;
   }
   if (command === 'repo') {

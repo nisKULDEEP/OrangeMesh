@@ -33,7 +33,7 @@ Each laptop is an independent node. The configured network must permit direct la
 | Local connector | A locally selected provider process runs with fixed no-shell arguments in an approved workspace, or a bridge process receives one JSON request on stdin and returns one bounded JSON response on stdout. It is the only component allowed to translate a peer query into a Codex/cloud/other local-agent operation. |
 | MCP | Stdio adapter for each supported host. Validates tool input and forwards to the local daemon over IPC. All peer networking and policy decisions belong to the daemon. |
 
-Node supports HTTPS and mutual certificate authentication. Binding a source or listener IP plus checking that the exact address is present establishes an application check. Phase 0 accepts only private, shared, link-local or loopback IPv4 addresses and rejects wildcard/public endpoints. A host firewall remains useful because application checks cannot enforce every operating-system routing decision. The production daemon must close active connections if the configured local address disappears. [Node HTTPS](https://nodejs.org/api/https.html) · [Node TLS](https://nodejs.org/api/tls.html) · [Node interface enumeration](https://nodejs.org/api/os.html#osnetworkinterfaces)
+Node supports HTTPS and mutual certificate authentication. Binding a source or listener IP plus checking that the exact address is present establishes an application check. The network policy accepts only private, shared, link-local or loopback IPv4 addresses and rejects wildcard/public endpoints. A host firewall remains useful because application checks cannot enforce every operating-system routing decision. The production daemon must close active connections if the configured local address disappears. [Node HTTPS](https://nodejs.org/api/https.html) · [Node TLS](https://nodejs.org/api/tls.html) · [Node interface enumeration](https://nodejs.org/api/os.html#osnetworkinterfaces)
 
 ## Identity and directory
 
@@ -47,7 +47,7 @@ Syncthing provides a working precedent for provisioned device keys and configura
 
 ## Proposed version 1 contracts
 
-Versioned peer endpoint `POST /mesh/v1/rpc`, with bounded UTF-8 JSON and independently generated UUID request IDs. The authenticated transport supplies caller and destination identity. A request has `{ v: 1, requestId, type, payload }`. A response has `{ v: 1, requestId, ok: true, result }` or `{ v: 1, requestId, ok: false, error: { code, retryable } }`. Reject unknown message versions, types and fields. Keep stack traces, absolute paths and credential details local. The Phase 0 health route is specific to the probe.
+Versioned peer endpoint `POST /mesh/v1/rpc`, with bounded UTF-8 JSON and independently generated UUID request IDs. The authenticated transport supplies caller and destination identity. A request has `{ v: 1, requestId, type, payload }`. A response has `{ v: 1, requestId, ok: true, result }` or `{ v: 1, requestId, ok: false, error: { code, retryable } }`. Reject unknown message versions, types and fields. Keep stack traces, absolute paths and credential details local. The probe health route is specific to the probe.
 
 | Message type | Payload | Successful result |
 | --- | --- | --- |

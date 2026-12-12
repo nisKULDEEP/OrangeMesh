@@ -46,7 +46,7 @@ The setup, configuration, loopback mTLS, identity, directory, conflict/revocatio
 
 Packed `orangemesh@0.1.0-alpha.2`, installed it from the tarball into the Windows npm prefix, and verified the installed command's help, setup with an explicit agent name, and refusal to overwrite an existing config.
 
-For each supported site/OS pair, record network profile, route interface, peer reachability in both directions, certificate verification, disconnect behavior with another interface still connected, and whether reconnect changes either address. Record sanitized outcomes and keep raw captures, credentials, and private network details outside the repository. Follow [the Phase 0 runbook](phase0/README.md).
+For each supported site/OS pair, record network profile, route interface, peer reachability in both directions, certificate verification, disconnect behavior with another interface still connected, and whether reconnect changes either address. Record sanitized outcomes and keep raw captures, credentials, and private network details outside the repository. Follow [the Phase 0 runbook](docs/network-probe.md).
 
 ## Phase 1 evidence
 

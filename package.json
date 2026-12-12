@@ -9,11 +9,7 @@
   },
   "files": [
     "dist/",
-    "phase0/README.md",
-    "phase1/README.md",
-    "phase2/README.md",
-    "phase3/README.md",
-    "phase5/README.md",
+    "docs/",
     "ONBOARDING.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
@@ -25,12 +21,12 @@
     "node": ">=24.12.0 <25"
   },
   "scripts": {
-    "orangemesh": "node cli.ts",
-    "phase0": "node cli.ts phase0",
+    "orangemesh": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "node --test phase0/phase0.test.ts phase1/phase1.test.ts phase2/phase2.test.ts",
-    "prepack": "tsc -p tsconfig.build.json"
+    "test": "node --test src/network/network.test.ts src/mesh/mesh.test.ts src/runtime/runtime.test.ts",
+    "prepack": "tsc -p tsconfig.build.json",
+    "probe": "node src/cli.ts probe"
   },
   "devDependencies": {
     "@types/node": "25.9.3",

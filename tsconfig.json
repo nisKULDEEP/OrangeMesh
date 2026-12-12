@@ -11,9 +11,13 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "rewriteRelativeImportExtensions": true,
-    "types": ["node"],
-    "rootDir": ".",
+    "types": [
+      "node"
+    ],
+    "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["cli.ts", "onboarding.ts", "phase0/**/*.ts", "phase1/**/*.ts", "phase2/**/*.ts", "phase3/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ]
 }

@@ -1,12 +1,12 @@
 # OrangeMesh
 
-OrangeMesh is a peer-to-peer collaboration network for coding agents. Read [PLAN.md](PLAN.md) for scope and milestones and [ARCHITECTURE.md](ARCHITECTURE.md) for trust boundaries, interfaces, and message contracts. Phase 0 is the active implementation.
+OrangeMesh is a peer-to-peer collaboration network for coding agents. Read [PLAN.md](PLAN.md) for scope and milestones and [ARCHITECTURE.md](ARCHITECTURE.md) for trust boundaries, interfaces, and message contracts. The implementation spans the daemon, onboarding, agent integrations, and MCP, organized by responsibility under `src/`.
 
 ## Development
 
-- Use TypeScript and Node 24. Keep Phase 0 free of runtime npm dependencies. Run `npm run typecheck`, `npm run build` and `npm test` before packaging. Tests require OpenSSL 3 on PATH and loopback sockets available. Use `npm.cmd` in PowerShell if script execution is restricted.
+- Use TypeScript and Node 24. Keep OrangeMesh free of runtime npm dependencies. Run `npm run typecheck`, `npm run build` and `npm test` before packaging. Tests require OpenSSL 3 on PATH and loopback sockets available. Use `npm.cmd` in PowerShell if script execution is restricted.
 - Use descriptive names and explicit types at boundaries. Keep strict TypeScript enabled and validate JSON or other untrusted input before using it. Avoid type escapes and placeholder sentinel values.
-- Run `npm run phase0 -- interfaces` to list candidate IPv4 source addresses. Follow [the Phase 0 runbook](phase0/README.md) for two-machine verification.
+- The `npm run probe -- interfaces` command lists candidate IPv4 addresses; see [the endpoint probe runbook](docs/network-probe.md) when diagnosing two-machine connectivity. Use [ONBOARDING.md](ONBOARDING.md) for normal setup.
 - Keep platform VPN policy, peer identity, directory, task persistence, adapter execution, and MCP at their documented boundaries as they are introduced.
 - Validate boundary inputs, prefer stable explicit error codes for the production protocol, and test denied cases and retry behavior alongside the normal path.
 - Keep private keys, local configuration, corporate addresses, credentials and repository content out of committed fixtures and logs. Use synthetic data for tests.

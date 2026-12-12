@@ -28,6 +28,15 @@ readiness notes](PLAN.md) before deploying beyond a controlled pilot.
   forwarded while the provider runs, a five-minute idle timer slides on each
   chunk, and a 29-minute default request deadline avoids clock-skew failures.
 
+## Project structure
+
+- `src/network/` — endpoint validation and connectivity diagnostics.
+- `src/mesh/` — identity, daemon, discovery, and peer transport.
+- `src/runtime/` — agent runtime, tasks, repositories, and MCP.
+- `src/adapters/` — local execution boundaries.
+- `src/cli.ts` and `src/onboarding.ts` — command-line entry point and pairing.
+- `docs/` — operational and integration guides.
+
 ## Security model
 
 OrangeMesh is not an identity provider, VPN, relay, or public service. It
@@ -79,7 +88,6 @@ are development dependencies only.
 ```sh
 npm install --global ./orangemesh-1.0.0-beta.1.tgz
 orangemesh --help
-orangemesh init
 ```
 
 For a source checkout:
@@ -95,15 +103,20 @@ npm pack
 Verify the SHA-256 digest of a tarball through a separate trusted channel
 before installing it on another device.
 
+For normal setup, follow [the pairwise onboarding guide](ONBOARDING.md).
+The `init` and `probe` commands are endpoint diagnostic tools; `init`
+creates a probe configuration, not the daemon configuration used by normal
+operations.
+
 ## CLI command reference
 
 Run `orangemesh --help` for this list from the installed package.
 
 ```text
 orangemesh init [config.json]
-orangemesh phase0 interfaces
-orangemesh phase0 listen [config.json]
-orangemesh phase0 ping [config.json]
+orangemesh probe interfaces
+orangemesh probe listen [config.json]
+orangemesh probe ping [config.json]
 orangemesh identity generate [username] [identity.json]
 orangemesh identity enroll [identity.json] [issuer-key.pem] [enrollment.json]
 orangemesh identity issuer-generate [issuer-key.pem] [issuer-public.pem]

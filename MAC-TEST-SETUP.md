@@ -43,7 +43,7 @@ mkdir -m 700 -p "$HOME/.orangemesh-mac-test"
 cd "$HOME/.orangemesh-mac-test"
 npm install --global /path/to/orangemesh-1.0.0-beta.1.tgz
 orangemesh --help
-orangemesh phase0 interfaces
+orangemesh probe interfaces
 ```
 
 Use the Wi-Fi address `192.168.0.5`. Do not select `127.0.0.1` or a public
@@ -85,7 +85,7 @@ Verify it independently:
 openssl x509 -in office.pem -noout -sha256 -fingerprint
 ```
 
-## Mac Phase 0 configuration
+## Mac probe configuration
 
 Create `mac-config.json`:
 
@@ -111,30 +111,30 @@ On the office laptop, first allow inbound TCP `43137` only from `192.168.0.5`,
 then start the listener:
 
 ```powershell
-orangemesh phase0 listen C:\path\to\office-config.json
+orangemesh probe listen C:\path\to\office-config.json
 ```
 
 On the Mac, check the route and then run:
 
 ```sh
 nc -vz 192.168.0.8 43137
-orangemesh phase0 ping "$HOME/.orangemesh-mac-test/mac-config.json"
+orangemesh probe ping "$HOME/.orangemesh-mac-test/mac-config.json"
 ```
 
 Keep the office listener running. In a second Mac terminal, start the Mac
 listener:
 
 ```sh
-orangemesh phase0 listen "$HOME/.orangemesh-mac-test/mac-config.json"
+orangemesh probe listen "$HOME/.orangemesh-mac-test/mac-config.json"
 ```
 
-Then run the office laptop's `phase0 ping` using its own configuration. Both
+Then run the office laptop's `probe ping` using its own configuration. Both
 listeners may remain active while testing both directions.
 
 Expected result in each direction:
 
 ```text
-Authenticated Phase 0 health response received
+Authenticated probe health response received
 ```
 
 If the result is a timeout, check the route and host firewall. If it is a

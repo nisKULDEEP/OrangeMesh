@@ -1,215 +1,299 @@
 # OrangeMesh
 
-OrangeMesh is an open-source, peer-to-peer collaboration network for local
-coding agents. It lets a developer ask a verified colleague's local agent
-about project context or request approved, read-only repository work—without
-creating a shared communication repository and without putting credentials or
-private keys in the mesh.
+OrangeMesh connects two developers' local coding agents over an approved private
+network. A teammate can ask a question about your work, and your selected agent
+can answer from a repository you explicitly register for that teammate.
 
-This release is `1.0.0-beta.1`. The protocol and package are usable for
-private-LAN or corporate-VPN pilots. Public-internet discovery, NAT traversal,
-relays, and anonymous peers are intentionally not supported. See the [release
-readiness notes](PLAN.md) before deploying beyond a controlled pilot.
+This is a **beta pilot**. The current pairwise configuration connects one peer at
+a time. It uses private/local IPv4 or a corporate VPN; public internet discovery,
+NAT traversal, and relays are not supported. Multi-device operation and provider
+containment still need real-world validation. See [SECURITY.md](SECURITY.md) and
+[PLAN.md](PLAN.md).
 
-## What it provides
+## Before you start
 
-- Pairwise device onboarding with signed invitations and independently
-  verified certificate fingerprints.
-- Mutual TLS with pinned peer certificates and explicit private/local endpoint
-  allowlists.
-- A per-user local daemon and MCP stdio server for Cursor, Codex, Claude Code,
-  and GitHub Copilot integrations.
-- Local provider selection. Provider credentials, workspaces, and executable
-  paths stay on the device running that provider.
-- Username-bound peer queries and repository aliases with deny-by-default ACLs.
-- Read-only task boundaries, bounded inputs/outputs, cancellation, durable
-  SQLite state, and restart recovery.
-- Streamed agent output over the authenticated session: bounded chunks are
-  forwarded while the provider runs, a five-minute idle timer slides on each
-  chunk, and a 29-minute default request deadline avoids clock-skew failures.
+Both developers need:
 
-## Project structure
+- Node.js **24.12 or newer, but below 25**, npm, Git, and OpenSSL 3 on `PATH`.
+- The same OrangeMesh build and an approved private LAN or corporate VPN route.
+  The listener must be reachable on the chosen TCP port (examples use `43137`).
+- A unique username, a way to exchange public invitation files, and a separate
+  trusted channel to verify certificate fingerprints.
+- A supported local coding-agent CLI, installed and authenticated, on any
+  machine that will answer questions. Built-in profiles support Codex, Cursor,
+  Claude Code, and GitHub Copilot. Verify the executable, model access,
+  filesystem and network controls, and your organization's data policy.
+- A local checkout of each repository that the owner wants to share, containing
+  the source code and any PRDs, design decisions, and instructions the agent
+  should use. **Pairing alone does not grant repository access.** Each answering
+  developer must register their repositories after pairing.
 
-- `src/network/` — endpoint validation and connectivity diagnostics.
-- `src/mesh/` — identity, daemon, discovery, and peer transport.
-- `src/runtime/` — agent runtime, tasks, repositories, and MCP.
-- `src/adapters/` — local execution boundaries.
-- `src/cli.ts` and `src/onboarding.ts` — command-line entry point and pairing.
-- `docs/` — operational and integration guides.
+OrangeMesh uses the current checkout, including uncommitted and untracked files
+that the agent can read. If a decision exists only in a private conversation,
+OrangeMesh cannot be relied on to know it. Put agreed context in the repository.
+`AGENTS.md` or other project documentation is useful; a repository can still be
+registered without it.
 
-## Security model
+## 1. Install on both machines
 
-OrangeMesh is not an identity provider, VPN, relay, or public service. It
-assumes an operator-approved private route already exists and adds application
-authentication and authorization on top of it.
-
-1. Each device creates and keeps its private identity and TLS key locally.
-2. Pairing exchanges public material only. The operator verifies the peer's
-   certificate fingerprint through a separate trusted channel.
-3. The transport requires mutual TLS 1.3 and a pinned peer certificate.
-4. Endpoint policy allows only explicitly configured private/local addresses;
-   public endpoints, wildcard addresses, broad CIDRs, DNS fallback, proxies,
-   and relays are rejected.
-5. The verified peer identity is checked separately from endpoint reachability.
-   Knowing an IP address does not grant repository access.
-6. Repository access is deny-by-default and separately authorized by verified
-   username, repository alias, and local policy.
-7. Remote work is read-only by contract. Commands, executable paths,
-   credentials, environment variables, filesystem paths, and provider egress
-   remain under local control.
-8. Incoming prompts, repository content, provider output, and streamed chunks
-   are treated as untrusted data and are validated and bounded at each
-   boundary.
-
-The local MCP server uses stdio and per-user IPC. Its stdout is reserved for
-JSON-RPC; diagnostics are kept off the protocol stream. Private keys,
-credentials, repository contents, and corporate network details must never be
-committed to a repository or copied into an invitation.
-
-Read [SECURITY.md](SECURITY.md) for vulnerability reporting and deployment
-limitations. This project does not claim that a provider CLI's advertised
-sandbox is equivalent to independently verified OS containment; production
-provider execution requires local controls and policy review.
-
-## Requirements
-
-- Node.js `24.12.x` through `<25`.
-- OpenSSL 3 for local certificate/test setup.
-- A private LAN or approved corporate VPN route between explicitly configured
-  peers.
-- A supported local provider CLI for agent queries, or the synthetic connector
-  for a smoke test.
-
-OrangeMesh has no runtime npm dependencies. TypeScript and its Node typings
-are development dependencies only.
-
-## Install from a tarball
+Clone the repository and build the same commit on both machines:
 
 ```sh
+git clone https://github.com/nisKULDEEP/OrangeMesh.git
+cd OrangeMesh
+node --version
+npm --version
+openssl version
+npm ci
+npm run build
+npm test
+npm pack
 npm install --global ./orangemesh-1.0.0-beta.1.tgz
 orangemesh --help
 ```
 
-For a source checkout:
+`npm pack` creates the tarball from the source in your checkout. If you received
+an already-built tarball instead, verify its SHA-256 through a separate trusted
+channel and run the `npm install --global` and `orangemesh --help` commands.
+Do not assume an older tarball with the same version contains later changes.
+On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
+
+If `orangemesh` is not found, ensure npm's global executable directory is on
+`PATH`. Confirm the new commands are present with `orangemesh --help`; this
+guide requires a build that includes `repo add`.
+
+## 2. Pair the two devices
+
+The example below has **Kuldeep** as the repository owner/listener and **Priya**
+as the teammate who will ask a question. Replace usernames and IP addresses with
+your own. Both peers must use the same TCP port. Use the private IP shown by:
+
+```sh
+orangemesh probe interfaces
+```
+
+On **each** device, initialize a local identity:
+
+```sh
+orangemesh join request
+```
+
+Example prompts on Kuldeep's machine (values are examples, not usable addresses):
+
+```text
+Verified username [computer-name]: Kuldeep
+This machine private/local IPv4 address: <Kuldeep-private-IP>
+Peer TCP port [43137]: 43137
+Transport mode [https] (https/outbound/session-listener): session-listener
+```
+
+Priya enters `Priya`, her own private IP, the same port, and `outbound` as the
+transport mode. Alternatively, choose `https` on both machines if both can accept
+inbound connections. The two machines must not use the same IP.
+
+Each device then creates its own signed public invitation:
+
+```sh
+orangemesh pair invite
+```
+
+Example output:
+
+```text
+Created signed pair invitation for Kuldeep
+Send only this public file to the peer: <home>/.orangemesh/pair-invite.json
+Peer fingerprint: <Kuldeep's certificate fingerprint>
+```
+
+Despite the output label `Peer fingerprint`, this is the **local** device's
+fingerprint in its invitation. Exchange the two `pair-invite.json` files through
+your approved channel. Save the received file under a different name so it does
+not overwrite your own invitation. On each device, accept the **other** file:
+
+```sh
+orangemesh pair accept /path/to/peer-pair-invite.json
+```
+
+The command displays the peer username and fingerprint and asks you to type the
+fingerprint. Verify it with the other person over a separate trusted channel
+first. Example output after successful confirmation:
+
+```text
+Paired Kuldeep with Priya
+Start with: orangemesh daemon <home>/.orangemesh/daemon.json
+```
+
+Keep `identity.json`, `local.key`, daemon tokens, and provider credentials
+private. Each person must complete acceptance. Pairing creates a local daemon
+configuration with an empty repository list. It currently configures **one
+peer**, rather than a multi-peer contact list. For additional detail and other
+onboarding options, see [ONBOARDING.md](ONBOARDING.md).
+
+## 3. Register the repositories you want to answer from
+
+On **Kuldeep's machine**, change into each approved local repository and add it:
+
+```sh
+cd /path/to/AFS
+orangemesh repo add --description "Finance and approval workflows"
+cd /path/to/TPM
+orangemesh repo add --description "Talent and performance management"
+orangemesh repo list
+```
+
+Example output from the first command:
+
+```text
+Added repository afs for Priya. Restart the daemon to apply changes.
+```
+
+The current directory is the repository root, its folder name becomes a
+lowercase alias, and the configured paired username is allowed by default. A
+description is optional but makes selection more reliable. Set explicit values
+when needed:
+
+```sh
+orangemesh repo add /path/to/AFS --name afs --description "Finance workflows" --allow Priya
+orangemesh repo remove afs
+```
+
+`--allow` may be repeated for different usernames. If no paired peer is
+configured, `--allow` is required. Registration changes `daemon.json`; it does
+not edit the repository. Removal removes the config entry, **not** the files.
+Restart the local daemon or MCP process after changing the registry. If Priya
+also wants to answer questions from her repositories, she must register those
+on her own machine too.
+
+## 4. Select the answering agent
+
+On **Kuldeep's machine**, install and authenticate a supported provider CLI,
+then select it:
+
+```sh
+orangemesh agent providers
+orangemesh agent use codex
+```
+
+`agent providers` displays detected executables. Example confirmation:
+
+```text
+Saved local agent connector configuration to <home>/.orangemesh/agent.json
+```
+
+Substitute `cursor`, `claude`, or `copilot` if appropriate. The command replaces
+the previous connector; restart a running daemon or MCP process afterward.
+For the provider question flow, OrangeMesh chooses the answering workspace
+from the registered repositories. See [the runtime guide](docs/agent-runtime.md)
+for custom provider and process bridge options.
+
+## 5. Start the listener and ask a question
+
+On **Kuldeep's listener machine**, start OrangeMesh and keep it running:
+
+```sh
+orangemesh daemon
+```
+
+Expected startup message:
+
+```text
+OrangeMesh daemon started with peer routing and local agent connector
+```
+
+On **Priya's outbound machine**, with no local OrangeMesh daemon or MCP process
+already running, ask the paired username:
+
+```sh
+orangemesh peer ask Kuldeep "How does the AFS finance approval flow work?"
+```
+
+`peer ask` starts its own temporary local runtime and prints a JSON record. An
+illustrative successful result contains fields like:
+
+```json
+{
+  "state": "succeeded",
+  "result": {
+    "answer": "The approval flow is described in docs/approvals.md ...",
+    "context": { "repository": "afs", "branch": "feature/approvals", "status": "working tree clean" }
+  }
+}
+```
+
+Actual answers, fields, branch and worktree state vary. If the agent can't select
+an authorized repository, it responds asking for a project or for the owner to
+register and authorize one. If the repository doesn't establish the answer, the
+agent is instructed to say so. If a request returns `"state": "failed"`, inspect
+its error code and the local provider/daemon diagnostics rather than treating it
+as an answer.
+
+The provider call has two stages: an agent selects an alias using the question
+and descriptions visible to that peer; OrangeMesh verifies that alias against
+local access rules; a second call answers in the selected repository. Routing
+is model-based and may be uncertain or wrong. Provider prompts and working
+directories are **not** filesystem or network isolation; enforce and verify those
+controls independently. The lower-level process bridge and synthetic connector do
+not use this repository router.
+
+For a reverse test, stop the one-shot client, run the responder on its paired
+transport, and start a one-shot query on the other side. `daemon`, `peer ask`,
+and `mcp` each start a local runtime; avoid running more than one on the same
+machine and configuration. Use Ctrl+C to stop a foreground daemon.
+
+## 6. Optional: connect an MCP-capable client
+
+Use one local stdio registration in a compatible client (the exact settings
+location depends on the client):
+
+```json
+{
+  "mcpServers": {
+    "orangemesh": {
+      "command": "orangemesh",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The MCP process starts its own runtime, so stop a standalone local daemon
+before starting it. `peer_query` is the peer-question tool; verify the client
+handshake and tools on your own setup. See [client registration](docs/client-registration.md).
+
+## Troubleshooting
+
+- **No repository found:** On the answering machine, check `orangemesh repo list`,
+  the description and allowed username. Restart the answering runtime. Ask a
+  project-specific question; vague questions may not match.
+- **Agent unavailable:** Check `orangemesh agent providers`, local provider login,
+  executable access, and the answering machine's daemon diagnostics.
+- **Connection fails:** Both devices need compatible transport modes, the same
+  port, correct reachable private IPs, matching fingerprints, and permitted VPN
+  routes/firewall rules. Start the listener first.
+- **Address already in use or local IPC trouble:** Stop other OrangeMesh daemon,
+  MCP, or one-shot processes on that machine before starting another.
+- **Unknown or wrong answer:** Check the selected alias, branch, working-tree
+  state, and cited files. The agent cannot reliably answer a decision that is not
+  present in the checked-out repository.
+
+Normal configuration lives at `~/.orangemesh/daemon.json` on macOS/Linux and
+`%USERPROFILE%\.orangemesh\daemon.json` on Windows. `orangemesh messages`,
+`logs`, `blocks`, `block`, and `unblock` are available for local diagnostics
+and peer policy; run `orangemesh --help` for the complete command list. Review
+logs and message content before sharing them.
+
+## Development and further reading
+
+Source lives under `src/network`, `src/mesh`, `src/runtime`, and `src/adapters`;
+operational guides are in `docs/`. For a source checkout:
 
 ```sh
 npm ci
 npm run typecheck
 npm run build
 npm test
-npm pack
 ```
 
-Verify the SHA-256 digest of a tarball through a separate trusted channel
-before installing it on another device.
-
-For normal setup, follow [the pairwise onboarding guide](ONBOARDING.md).
-The `init` and `probe` commands are endpoint diagnostic tools; `init`
-creates a probe configuration, not the daemon configuration used by normal
-operations.
-
-## CLI command reference
-
-Run `orangemesh --help` for this list from the installed package.
-
-```text
-orangemesh init [config.json]
-orangemesh probe interfaces
-orangemesh probe listen [config.json]
-orangemesh probe ping [config.json]
-orangemesh identity generate [username] [identity.json]
-orangemesh identity enroll [identity.json] [issuer-key.pem] [enrollment.json]
-orangemesh identity issuer-generate [issuer-key.pem] [issuer-public.pem]
-orangemesh join request
-orangemesh join apply [bundle.json] [orangemesh-directory]
-orangemesh pair invite [orangemesh-directory]
-orangemesh pair accept [peer-invite.json] [orangemesh-directory]
-orangemesh pair create [request-a.json] [request-b.json] [issuer-key.pem] [issuer-public.pem] [output-directory]
-orangemesh agent providers
-orangemesh agent use [cursor|codex|claude|copilot] [workspace]
-orangemesh agent use-command [name] [executable] [workspace] [text|json|codex-jsonl] --verified [args...]
-orangemesh agent register [name] [executable] --verified
-orangemesh agent register-synthetic [name]
-orangemesh agent disable
-orangemesh peer ask [username] [prompt]
-orangemesh logs [--tail N]
-orangemesh messages [--limit N] [--content]
-orangemesh blocks
-orangemesh block [username] [deviceId]
-orangemesh unblock [username] [deviceId]
-orangemesh daemon
-orangemesh mcp
-```
-
-Operational commands use the per-user default configuration at
-`~/.orangemesh/daemon.json` (on Windows, `%USERPROFILE%\.orangemesh\daemon.json`).
-This keeps normal commands short and consistent across macOS and Windows.
-Older commands that include an explicit `daemon.json` path remain supported
-where applicable for compatibility.
-
-`logs` prints the local `.log` files beside the selected configuration and
-defaults to the last 200 non-empty lines per file. It redacts common token
-patterns, but logs can still contain sensitive operational data; inspect and
-redact them before sharing. SQLite databases are intentionally not printed by
-this command. `messages` reads the local SQLite agent journal and prints
-request metadata by default; add `--content` only when the prompt and result
-are safe to display. `block` and `unblock` persist a verified peer username, with an
-optional device ID, in `blockedPeers` in the daemon configuration. Restart the
-daemon after changing the block list. Blocking denies configured task and
-agent routing in both directions; it does not delete pairing keys or revoke a
-certificate.
-
-## Pair two devices
-
-Use the documented pairwise flow:
-
-```sh
-orangemesh join request
-orangemesh pair invite ~/.orangemesh
-orangemesh pair accept ./peer-invite.json ~/.orangemesh
-```
-
-The exact exchange, fingerprint verification, transport modes, firewall
-requirements, and reconnect procedure are in [ONBOARDING.md](ONBOARDING.md).
-Never share `local.key`, private identity files, daemon tokens, or provider
-credentials.
-
-## Select a local coding agent
-
-Selection is independent on every device. The workspace is local and is never
-sent to the peer:
-
-```sh
-orangemesh agent providers
-orangemesh agent use codex /absolute/path/to/project
-```
-
-Built-in profiles cover Cursor, Codex, Claude Code, and GitHub Copilot. A
-custom fixed-argument provider can be registered with `agent use-command`.
-Restart the local daemon after changing the provider.
-
-## Query a peer
-
-```sh
-orangemesh peer ask colleague-username \
-  "What project are you working on?"
-```
-
-The response is produced by the colleague's selected local provider. A
-successful network exchange does not imply repository permission, model
-service access, or authorization to execute local commands.
-
-## Development and scope
-
-The implementation is organized into transport, identity/directory, agent and
-task broker, MCP, and adapter phases. Read [ARCHITECTURE.md](ARCHITECTURE.md)
-for trust boundaries and message contracts, [PLAN.md](PLAN.md) for the current
-exit criteria, and the phase README files for focused runbooks.
-
-Current pilot limitations include incomplete multi-OS containment evidence,
-three-device convergence testing, sleep/address-churn testing, and provider
-egress verification. Treat the beta release accordingly.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+See [ARCHITECTURE.md](ARCHITECTURE.md) for trust boundaries,
+[ONBOARDING.md](ONBOARDING.md) for pairing details, and [SECURITY.md](SECURITY.md)
+for deployment limitations. Licensed under [MIT](LICENSE).

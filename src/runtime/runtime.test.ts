@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { BlockList } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,8 @@ import { MeshProtocolError } from '../mesh/protocol.ts';
 import { McpStdioServer, LocalMcpApi } from './mcp.ts';
 import { RepositoryPolicy } from './repository.ts';
 import { TaskService } from './service.ts';
+import { RepositoryRoutingConnector } from './routing.ts';
+import { manageRepositories } from '../repositories.ts';
 import { TaskStore, type TaskActor } from './tasks.ts';
 import { DisabledAdapter, SyntheticReadAdapter, validateAdapterResult } from '../adapters/adapter.ts';
 import { createTaskRpcHandler } from './remote.ts';
@@ -241,4 +243,59 @@ test('local process adapter runs only fixed local controls and returns structure
   const adapter = new LocalProcessAdapter({ controlsVerified: true, executable: process.execPath, fixedArguments: ['-e', script], environment: {}, timeoutMs: 10_000 });
   const result = await adapter.execute({ actor, repository: { alias: 'demo', root: setup.path }, prompt: 'safe prompt' }, new AbortController().signal);
   assert.equal(result.answer, 'fixed adapter');
+});
+
+
+test('repository routing restricts choices and rejects invalid or unauthorized model selections', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-routing-')));
+  const afs = join(base, 'afs'); const tpm = join(base, 'tpm'); mkdirSync(afs); mkdirSync(tpm);
+  const policy = new RepositoryPolicy([
+    { alias: 'afs', root: afs, description: 'Finance approvals', allowedUsernames: ['alice'] },
+    { alias: 'tpm', root: tpm, description: 'Talent management', allowedUsernames: ['bob'] },
+  ]);
+  let route = '{"repository":"afs"}'; let seen = ''; let chosen = ''; let calls = 0;
+  const router = { async query(input: { prompt: string }) { seen = input.prompt; return { answer: route }; } };
+  const connector = new RepositoryRoutingConnector(policy, router, (root) => {
+    chosen = root; calls += 1;
+    return { async query(input) { assert.match(input.prompt, /source of truth/); return { answer: 'Found the finance decision.' }; } };
+  });
+  const input = { requestId: 'request', requester: actor, capability: 'question' as const, prompt: 'How do finance approvals work?', deadlineAt: new Date(Date.now() + 10_000).toISOString() };
+  const answer = await connector.query(input, new AbortController().signal);
+  assert.equal(answer.context?.repository, 'afs'); assert.equal(chosen, afs); assert.equal(calls, 1);
+  assert.match(seen, /Finance approvals/); assert.doesNotMatch(seen, /Talent management/); assert.equal(seen.includes(afs), false);
+  for (const invalid of ['{"repository":"tpm"}', '{"repository":"/tmp/elsewhere"}', '{"repository":null}', 'not JSON']) {
+    route = invalid;
+    assert.match((await connector.query(input, new AbortController().signal)).answer, /could not identify/);
+  }
+  assert.equal(calls, 1);
+  const denied = await connector.query({ ...input, requester: { username: 'mallory', deviceId: 'x' } }, new AbortController().signal);
+  assert.match(denied.answer, /could not identify/); assert.equal(calls, 1);
+  rmSync(base, { recursive: true, force: true });
+});
+
+test('repository registration adds a local directory for the paired peer and removes it by alias', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orangemesh-registry-'));
+  const repo = join(directory, 'AFS'); mkdirSync(repo);
+  const config = join(directory, 'daemon.json');
+  writeFileSync(config, JSON.stringify({ peerUsername: 'alice', repositories: [] }));
+  manageRepositories(config, ['add', repo, '--description', 'Finance approvals']);
+  const added = JSON.parse(readFileSync(config, 'utf8')) as { repositories: Array<{ alias: string; root: string; allowedUsernames: string[]; description: string }> };
+  assert.equal(added.repositories[0]?.alias, 'afs'); assert.equal(added.repositories[0]?.root, realpathSync(repo));
+  assert.deepEqual(added.repositories[0]?.allowedUsernames, ['alice']); assert.equal(added.repositories[0]?.description, 'Finance approvals');
+  assert.throws(() => manageRepositories(config, ['add', repo]), /already registered/);
+  manageRepositories(config, ['remove', 'afs']);
+  assert.deepEqual((JSON.parse(readFileSync(config, 'utf8')) as { repositories: unknown[] }).repositories, []);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('two provider processes route a peer question into the registered repository', async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-provider-routing-')));
+  const repo = join(directory, 'afs'); mkdirSync(repo);
+  const policy = new RepositoryPolicy([{ alias: 'afs', root: repo, description: 'Finance approvals', allowedUsernames: ['alice'] }]);
+  const script = `const prompt = process.argv[1]; if (prompt.startsWith('Select the one repository')) console.log(JSON.stringify({repository:'afs'})); else console.log(process.cwd().endsWith('/afs') || process.cwd().endsWith('\\\\afs') ? 'Answered from AFS' : 'Wrong workspace');`;
+  const provider = (workingDirectory: string): ProviderAgentConnector => new ProviderAgentConnector({ controlsVerified: true, executable: process.execPath, fixedArguments: ['-e', script, '{prompt}'], outputFormat: 'text', workingDirectory });
+  const routing = new RepositoryRoutingConnector(policy, provider(directory), provider);
+  const result = await routing.query({ requestId: 'request', requester: actor, capability: 'question', prompt: 'What is the finance approval flow?', deadlineAt: new Date(Date.now() + 10_000).toISOString() }, new AbortController().signal);
+  assert.equal(result.answer, 'Answered from AFS'); assert.equal(result.context?.repository, 'afs');
+  rmSync(directory, { recursive: true, force: true });
 });

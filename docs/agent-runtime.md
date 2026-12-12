@@ -51,8 +51,10 @@ orangemesh agent register ~/.orangemesh/daemon.json bridge /absolute/path/to/cod
 ```
 
 The selected provider is a local process. OrangeMesh discovers the selected
-headless CLI, passes one bounded prompt as a fixed argument, runs it without a
-shell in the configured workspace, parses bounded output, and stores
+headless CLI and routes each peer question using descriptions of repositories
+authorized for that peer. The selected alias is validated locally, and a second
+call runs without a shell in that repository. Invalid or unclear selections
+return a fallback. Provider execution parses bounded output and stores
 incoming/outgoing agent messages in local native SQLite. The lower-level bridge connector instead
 receives one bounded JSON query on stdin and returns one JSON answer on stdout.
 Both paths apply capability and deadline policy and send queries through the
@@ -60,11 +62,16 @@ authenticated peer session.
 
 The eight tools are `discover_agents`, `discover_agent`, `peer_query`, `ask_agent`, `delegate_task`, `get_task_status`, `get_task_result`, and `cancel_task`. `peer_query` requires a verified peer username and prompt but no repository alias. Task tools require a verified `username`, plus a repository alias and prompt. Both paths are bounded, persisted in Node 24's native SQLite, and owned by the authenticated local or remote device.
 
+Register repositories with `orangemesh repo add` from their directory, optionally
+using `--description` and `--allow`. Use `orangemesh repo list` and
+`orangemesh repo remove <alias>` to manage them. Restart the daemon after edits.
 An onboarding-generated configuration may start with `"repositories": []`.
 That permits peer discovery and connection setup while keeping all repository
 operations denied. Add a rule only after the local absolute path and allowed
 verified usernames have been approved.
 
-Phase 3's adapter interface receives an already-authorized repository root and cannot receive a command, executable, environment, credential, or arbitrary path. A locally configured `"adapter": "process"` can use `adapterExecutable`, fixed `adapterArguments`, and a clean `adapterEnvironment`, but requires `adapterControlsVerified: true`; that flag is an operator assertion that OS filesystem, process, and provider-egress controls have been independently verified. Phase 4 validates and redacts adapter output, limits references, recovers interrupted tasks, and returns stable protocol error codes.
+The task adapter interface receives an already-authorized repository root and cannot receive a command, executable, environment, credential, or arbitrary path. A locally configured `"adapter": "process"` can use `adapterExecutable`, fixed `adapterArguments`, and a clean `adapterEnvironment`, but requires `adapterControlsVerified: true`; that flag is an operator assertion that OS filesystem, process, and provider-egress controls have been independently verified. The runtime validates and redacts adapter output, limits references, recovers interrupted tasks, and returns stable protocol error codes.
 
 For client onboarding, configure one local stdio MCP server with the `orangemesh mcp daemon.json` command. Do not expose it on TCP, add a public discovery service, or add a wildcard endpoint. Keep the daemon JSON, identity, enrollments, token, database, and repository paths outside the repository.
+
+Router instructions and working directories are not an OS isolation boundary. Independently verify filesystem, process, and egress controls for both provider calls. The lower-level process bridge and synthetic connectors do not use repository routing.

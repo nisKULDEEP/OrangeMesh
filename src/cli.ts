@@ -13,6 +13,7 @@ import { loadMcpRuntime } from './runtime/config.ts';
 import { McpStdioServer } from './runtime/mcp.ts';
 import { applyJoinBundle, createPairBundles, createPairInvitationFile, runJoinRequestInteractive, runPairAcceptInteractive } from './onboarding.ts';
 import { createIssuerKeyPair } from './mesh/identity.ts';
+import { manageRepositories } from './repositories.ts';
 
 const usage = [
   'Usage:',
@@ -36,6 +37,9 @@ const usage = [
   '  orangemesh agent use [cursor|codex|claude|copilot] [workspace]',
   '  orangemesh agent use-command [name] [executable] [workspace] [text|json|codex-jsonl] --verified [args...]',
   '  orangemesh agent disable',
+  '  orangemesh repo add [path] [--name alias] [--description text] [--allow username]',
+  '  orangemesh repo list',
+  '  orangemesh repo remove [alias]',
   '  orangemesh peer ask [username] [prompt]',
   '  orangemesh logs [--tail N]',
   '  orangemesh messages [--limit N] [--content]',
@@ -300,6 +304,10 @@ async function runOrangeMeshCli(argumentsList: readonly string[]): Promise<void>
   }
   if (command === 'probe') {
     await runProbeCommand(commandArguments);
+    return;
+  }
+  if (command === 'repo') {
+    manageRepositories(getDaemonConfigurationPath(), commandArguments);
     return;
   }
   if (command === 'logs') {

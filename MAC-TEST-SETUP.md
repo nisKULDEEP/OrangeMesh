@@ -1,3 +1,5 @@
+> This is a connectivity probe runbook, not the full OrangeMesh setup. For current installation, pairing, and repository registration, start with [README.md](README.md).
+
 # OrangeMesh Mac-to-office-laptop test
 
 This is a direct private-LAN test. Do not expose OrangeMesh through a public IP,

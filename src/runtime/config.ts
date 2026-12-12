@@ -10,6 +10,8 @@ import { createTaskRpcHandler, RemoteTaskClient } from './remote.ts';
 import { AgentBroker, AgentMessageStore, DisabledAgentConnector, ProcessAgentConnector, ProviderAgentConnector, RemoteAgentClient, SyntheticAgentConnector, type AgentCapability, type AgentConnector, type ProviderOutputFormat } from './agent.ts';
 import { RepositoryPolicy, type RepositoryRule } from './repository.ts';
 import { TaskService } from './service.ts';
+import { RepositoryRoutingConnector } from './routing.ts';
+import { tmpdir } from 'node:os';
 import { TaskStore } from './tasks.ts';
 
 interface Phase2ConfigFile {
@@ -147,6 +149,7 @@ function readPhase2Config(configurationPath: string): Phase2ConfigFile {
       alias: requiredString(entry.alias, 'repository alias'),
       root: configuredPath(configurationPath, requiredString(entry.root, 'repository root')),
       allowedUsernames: entry.allowedUsernames.map((username: unknown) => requiredString(username, 'allowed username')),
+      ...(entry.description === undefined ? {} : { description: requiredString(entry.description, 'repository description') }),
     });
   }
   const adapter = parsed.adapter === undefined ? 'disabled' : parsed.adapter;
@@ -212,7 +215,8 @@ export function loadMcpRuntime(configurationPath: string): McpRuntime {
   } else {
     if (connectorConfig.controlsVerified !== true) throw new MeshProtocolError('ADAPTER_DISABLED', 'agent provider controls have not been verified');
     if (connectorConfig.executable === undefined || connectorConfig.workingDirectory === undefined || connectorConfig.outputFormat === undefined) throw new MeshProtocolError('INVALID_REQUEST', 'agent provider configuration is incomplete');
-    connector = new ProviderAgentConnector({ controlsVerified: true, executable: configuredPath(configurationPath, connectorConfig.executable), fixedArguments: connectorConfig.arguments ?? [], outputFormat: connectorConfig.outputFormat, workingDirectory: configuredPath(configurationPath, connectorConfig.workingDirectory), ...(connectorConfig.environment === undefined ? {} : { environment: connectorConfig.environment }), ...(connectorConfig.inheritEnvironment === true ? { inheritEnvironment: true } : {}) });
+    const providerOptions = { controlsVerified: true, executable: configuredPath(configurationPath, connectorConfig.executable), fixedArguments: connectorConfig.arguments ?? [], outputFormat: connectorConfig.outputFormat, ...(connectorConfig.environment === undefined ? {} : { environment: connectorConfig.environment }), ...(connectorConfig.inheritEnvironment === true ? { inheritEnvironment: true } : {}) };
+    connector = new RepositoryRoutingConnector(policy, new ProviderAgentConnector({ ...providerOptions, workingDirectory: tmpdir() }), (root) => new ProviderAgentConnector({ ...providerOptions, workingDirectory: root }));
   }
   const agentStore = new AgentMessageStore(agentConfig.messageStoreFile === undefined ? join(homedir(), '.orangemesh', 'agent-messages.db') : configuredPath(configurationPath, agentConfig.messageStoreFile));
   const agentBroker = new AgentBroker(agentStore, connector, connectorConfig?.capabilities ?? ['question', 'work-context']);

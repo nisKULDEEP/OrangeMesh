@@ -299,3 +299,16 @@ test('two provider processes route a peer question into the registered repositor
   assert.equal(result.answer, 'Answered from AFS'); assert.equal(result.context?.repository, 'afs');
   rmSync(directory, { recursive: true, force: true });
 });
+
+test('project routing reports the selected current branch and changed worktree', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'orangemesh-branch-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-b', 'feat/policy-manager-v2', root], { stdio: 'ignore' });
+  execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'fixture'], { stdio: 'ignore' });
+  writeFileSync(join(root, 'new-file.txt'), 'fixture');
+  const policy = new RepositoryPolicy([{ alias: 'tpm', root, description: 'Tenant Policy Manager; includes Policy Registry', allowedUsernames: ['alice'] }]);
+  const router = { async query() { return { answer: '{"repository":"tpm"}' }; } };
+  const connector = new RepositoryRoutingConnector(policy, router, () => ({ async query() { return { answer: 'Found policy context.' }; } }));
+  const result = await connector.query({ requestId: 'request', requester: actor, capability: 'question', prompt: 'How does Policy Registry work?', deadlineAt: new Date(Date.now() + 10000).toISOString() }, new AbortController().signal);
+  assert.deepEqual(result.context, { repository: 'tpm', branch: 'feat/policy-manager-v2', status: 'working tree has changes' });
+});

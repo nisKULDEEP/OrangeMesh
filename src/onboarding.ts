@@ -7,7 +7,7 @@ import { isNonPublicIPv4Address, validateNetworkSettings } from './network/netwo
 import { createDeviceIdentity, createEnrollmentForPublicKey, loadDeviceIdentity, parseSignedEnrollment, verifyEnrollment, writeDeviceIdentity } from './mesh/identity.ts';
 import type { DeviceIdentity, SignedEnrollment } from './mesh/identity.ts';
 import type { MeshTransportMode } from './mesh/node.ts';
-import { createPairInvitation, verifyPairInvitation } from './mesh/pairing.ts';
+import { areTransportModesCompatible, createPairInvitation, verifyPairInvitation } from './mesh/pairing.ts';
 import type { PairInvitation, PairRecord } from './mesh/pairing.ts';
 
 const defaultDirectory = join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.orangemesh');
@@ -85,7 +85,10 @@ function parseJoinRequest(value: unknown): JoinRequest {
   if (typeof record.port !== 'number' || !Number.isInteger(record.port)) throw new Error('join request port is invalid');
   if (!isNonPublicIPv4Address(localAddress)) throw new Error('localAddress must be a private or local IPv4 address');
   if (record.port < 1024 || record.port > 65535) throw new Error('join request port must be between 1024 and 65535');
-  try { new X509Certificate(localCertificatePem); } catch { throw new Error('join request certificate is invalid'); }
+  try {
+    const certificate = new X509Certificate(localCertificatePem);
+    if (certificate.fingerprint256 !== localFingerprint || certificate.checkIP(localAddress) === undefined) throw new Error('fingerprint or IP SAN mismatch');
+  } catch { throw new Error('join request certificate is invalid or does not match its fingerprint or IP SAN'); }
   try { createPublicKey(publicKeyPem); } catch { throw new Error('join request device public key is invalid'); }
   return { v: 1, kind: 'orangemesh.join-request', username, deviceId, publicKeyPem, localCertificatePem, localFingerprint, localAddress, port: record.port, transportMode: transportMode(record.transportMode) };
 }
@@ -158,6 +161,9 @@ async function askTransportMode(ask: Ask): Promise<MeshTransportMode> {
 export async function createJoinRequest(ask: Ask, directory = defaultDirectory): Promise<void> {
   const username = (await ask(`Verified username [${hostname()}]: `)).trim() || hostname();
   if (!usernamePattern.test(username)) throw new Error('Username must be 1-64 letters, digits, periods, underscores or hyphens');
+  const networkChoice = (await ask('Network: 1) Same private LAN  2) Same VPN network  3) Different routed private/VPN networks [1]: ')).trim() || '1';
+  if (!['1', '2', '3'].includes(networkChoice)) throw new Error('Network choice must be 1, 2, or 3');
+  if (networkChoice === '3') console.log('Confirm the approved route, selected source interface, peer IP, and firewall on both devices before connecting.');
   const localAddress = await ask('This machine private/local IPv4 address: ');
   const portAnswer = (await ask('Peer TCP port [43137]: ')).trim();
   const port = portAnswer === '' ? 43137 : Number(portAnswer);
@@ -191,10 +197,7 @@ export function createPairBundles(requestAPath: string, requestBPath: string, is
   if (requestA.username === requestB.username || requestA.deviceId === requestB.deviceId) throw new Error('Pair requests must belong to two different devices');
   if (requestA.localAddress === requestB.localAddress) throw new Error('Pair requests must use two distinct local addresses');
   if (requestA.port !== requestB.port) throw new Error('Both pair requests must use the same TCP port');
-  const compatibleModes = requestA.transportMode === requestB.transportMode ||
-    (requestA.transportMode === 'outbound' && requestB.transportMode === 'session-listener') ||
-    (requestA.transportMode === 'session-listener' && requestB.transportMode === 'outbound');
-  if (!compatibleModes) throw new Error('Use https on both devices, or use outbound on one device and session-listener on the other');
+  if (!areTransportModesCompatible(requestA.transportMode, requestB.transportMode)) throw new Error('Use https on both devices, or use outbound on one device and session-listener on the other');
   const issuerPrivateKeyPem = readFileSync(resolve(issuerKeyPath), 'utf8');
   const issuerPublicKeyPem = readFileSync(resolve(issuerPublicKeyPath), 'utf8');
   try {
@@ -282,10 +285,7 @@ export async function acceptPairInvitation(peerInvitationPath: string, directory
   const local = createPairInvitation(identity, request);
   if (local.localAddress === peer.localAddress) throw new Error('The two devices have the same endpoint address');
   if (local.port !== peer.port) throw new Error('The two devices must use the same TCP port');
-  const compatible = local.transportMode === peer.transportMode ||
-    (local.transportMode === 'outbound' && peer.transportMode === 'session-listener') ||
-    (local.transportMode === 'session-listener' && peer.transportMode === 'outbound');
-  if (!compatible) throw new Error('Use https on both devices, or outbound on one and session-listener on the other');
+  if (!areTransportModesCompatible(local.transportMode, peer.transportMode)) throw new Error('Use https on both devices, or outbound on one and session-listener on the other');
   console.log(`Peer: ${peer.username} (${peer.deviceId})`);
   console.log(`Peer fingerprint: ${peer.localFingerprint}`);
   const confirmed = (await ask('Type the peer fingerprint exactly to approve this pairing: ')).replace(/\s+/g, '').toUpperCase();

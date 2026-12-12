@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { BlockList } from 'node:net';
+import { BlockList, createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,14 +15,17 @@ import { MeshProtocolError } from './protocol.ts';
 import { MeshDaemon } from './daemon.ts';
 import { createLocalDaemonToken, requestLocalDaemon } from './ipc.ts';
 import { createMeshRpcSessionServer, connectMeshRpcSession } from './session.ts';
+import { acceptPairInvitation, createJoinRequest, createPairInvitationFile } from '../onboarding.ts';
+import { MeshNodeDaemon } from './node.ts';
+import { areTransportModesCompatible, createPairInvitation, parsePairRecord, verifyPairInvitation } from './pairing.ts';
 import type { ProbeConfiguration } from '../network/network.ts';
 
-function createSessionCertificate(directory: string, name: string): { certificate: Buffer; privateKey: Buffer; fingerprint: string } {
+function createSessionCertificate(directory: string, name: string, ip = '127.0.0.1'): { certificate: Buffer; privateKey: Buffer; fingerprint: string } {
   const keyPath = join(directory, `${name}.key`);
   const certificatePath = join(directory, `${name}.pem`);
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-noenc', '-days', '1',
-    '-subj', `/CN=${name}`, '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-subj', `/CN=${name}`, '-addext', `subjectAltName=IP:${ip}`,
     '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'extendedKeyUsage=serverAuth,clientAuth',
     '-keyout', keyPath, '-out', certificatePath,
   ], { stdio: 'ignore' });
@@ -154,4 +157,74 @@ test('outbound TLS session supports authenticated requests in both directions', 
   client.close();
   accepted.close();
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+});
+
+
+test('routed private invitations require matching fingerprint, IP SAN, port and compatible modes', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'orangemesh-pair-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const alice = createDeviceIdentity('alice'); const bob = createDeviceIdentity('bob');
+  const certA = createSessionCertificate(directory, 'alice', '10.20.1.2');
+  const certB = createSessionCertificate(directory, 'bob', '10.30.2.3');
+  const request = (identity: typeof alice, cert: typeof certA, ip: string, mode: 'outbound' | 'session-listener' | 'https') => ({ v: 1 as const, kind: 'orangemesh.join-request' as const, username: identity.username, deviceId: identity.deviceId, publicKeyPem: identity.publicKeyPem, localCertificatePem: cert.certificate.toString(), localFingerprint: cert.fingerprint, localAddress: ip, port: 43137, transportMode: mode });
+  const a = createPairInvitation(alice, request(alice, certA, '10.20.1.2', 'session-listener'));
+  const b = createPairInvitation(bob, request(bob, certB, '10.30.2.3', 'outbound'));
+  assert.equal(parsePairRecord({ v: 1, kind: 'orangemesh.pair', local: a, peer: b }).peer.localAddress, '10.30.2.3');
+  const changedIp = createPairInvitation(bob, request(bob, certB, '10.30.2.4', 'outbound'));
+  assert.throws(() => verifyPairInvitation(changedIp), /IP SAN/);
+  const badFingerprint = createPairInvitation(bob, { ...request(bob, certB, '10.30.2.3', 'outbound'), localFingerprint: '00:'.repeat(31) + '00' });
+  assert.throws(() => verifyPairInvitation(badFingerprint), /fingerprint/);
+  const publicIp = createPairInvitation(bob, request(bob, certB, '8.8.8.8', 'outbound'));
+  assert.throws(() => verifyPairInvitation(publicIp), /private or local/);
+  assert.equal(areTransportModesCompatible('https', 'https'), true);
+  assert.equal(areTransportModesCompatible('outbound', 'session-listener'), true);
+  assert.equal(areTransportModesCompatible('session-listener', 'outbound'), true);
+  assert.equal(areTransportModesCompatible('outbound', 'outbound'), false);
+  assert.equal(areTransportModesCompatible('session-listener', 'session-listener'), false);
+  assert.equal(areTransportModesCompatible('https', 'outbound'), false);
+  assert.throws(() => parsePairRecord({ v: 1, kind: 'orangemesh.pair', local: a, peer: createPairInvitation(bob, request(bob, certB, '10.30.2.3', 'session-listener')) }), /transport modes/);
+});
+
+test('outbound peer reconnects after listener disconnect and restart', { timeout: 12000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'orangemesh-reconnect-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening');
+  const address = probe.address(); assert.ok(address !== null && typeof address !== 'string');
+  const port = address.port; await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  const serverCert = createSessionCertificate(directory, 'server'); const clientCert = createSessionCertificate(directory, 'client');
+  const localSocket = (name: string) => process.platform === 'win32' ? `\\\\.\\pipe\\orangemesh-${name}-${port}` : join(directory, `${name}.sock`);
+  const listener = new MeshNodeDaemon(sessionConfiguration(serverCert, clientCert, port), localSocket('server'), 'token', new DirectoryStore(new Map()), 'session-listener');
+  const client = new MeshNodeDaemon(sessionConfiguration(clientCert, serverCert, port), localSocket('client'), 'token', new DirectoryStore(new Map()), 'outbound');
+  listener.setAdditionalHandler(async (request) => request.payload);
+  try {
+    await listener.start(); await client.start();
+    assert.deepEqual(await client.call('echo', { n: 1 }), { n: 1 });
+    await listener.stop();
+    await listener.start();
+    const deadline = Date.now() + 8000; let recovered = false;
+    while (Date.now() < deadline && !recovered) {
+      try { recovered = JSON.stringify(await Promise.race([client.call('echo', { n: 2 }), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 500))])) === '{"n":2}'; }
+      catch { await new Promise((resolve) => setTimeout(resolve, 200)); }
+    }
+    assert.equal(recovered, true, 'peer did not reconnect after listener returned');
+  } finally { await client.stop(); await listener.stop(); }
+});
+
+
+test('pairwise onboarding option 3 exchanges routed private endpoints and signed invitations', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'orangemesh-routed-pair-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const a = join(directory, 'alice'); const b = join(directory, 'bob');
+  const answer = (values: string[]) => async (): Promise<string> => { const next = values.shift(); assert.notEqual(next, undefined); return next as string; };
+  await createJoinRequest(answer(['alice', '3', '10.20.1.2', '43137', 'session-listener']), a);
+  await createJoinRequest(answer(['bob', '3', '172.20.8.9', '43137', 'outbound']), b);
+  createPairInvitationFile(a); createPairInvitationFile(b);
+  const invitationA = verifyPairInvitation(JSON.parse(readFileSync(join(a, 'pair-invite.json'), 'utf8')));
+  const invitationB = verifyPairInvitation(JSON.parse(readFileSync(join(b, 'pair-invite.json'), 'utf8')));
+  await acceptPairInvitation(join(b, 'pair-invite.json'), a, answer([invitationB.localFingerprint]));
+  await acceptPairInvitation(join(a, 'pair-invite.json'), b, answer([invitationA.localFingerprint]));
+  const configA = JSON.parse(readFileSync(join(a, 'transport.json'), 'utf8')) as { localAddress: string; peerAddress: string; port: number };
+  const configB = JSON.parse(readFileSync(join(b, 'transport.json'), 'utf8')) as { localAddress: string; peerAddress: string; port: number };
+  assert.deepEqual([configA.localAddress, configA.peerAddress, configA.port], ['10.20.1.2', '172.20.8.9', 43137]);
+  assert.deepEqual([configB.localAddress, configB.peerAddress, configB.port], ['172.20.8.9', '10.20.1.2', 43137]);
 });

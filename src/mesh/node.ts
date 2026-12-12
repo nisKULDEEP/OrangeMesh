@@ -1,4 +1,5 @@
 import type { Server as NetServer } from 'node:net';
+import { hasConfiguredLocalAddress } from '../network/network.ts';
 import type { ProbeConfiguration } from '../network/network.ts';
 import type { DirectoryStore } from './directory.ts';
 import { MeshDaemon } from './daemon.ts';
@@ -42,6 +43,7 @@ export class MeshNodeDaemon {
   private peerReady: Promise<MeshRpcSession> | undefined;
   private resolvePeer: ((session: MeshRpcSession) => void) | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
+  private relistenTimer: NodeJS.Timeout | undefined;
   private stopped = true;
 
   public constructor(
@@ -64,6 +66,23 @@ export class MeshNodeDaemon {
     this.sessionServer = transportMode === 'session-listener'
       ? createMeshRpcSessionServer(transportConfiguration, handler, (session) => this.acceptPeerSession(session))
       : undefined;
+    const listener = this.rpcServer ?? this.sessionServer;
+    listener?.on('close', () => { if (!this.stopped) this.scheduleRelisten(); });
+  }
+
+  private scheduleRelisten(): void {
+    if (this.stopped || this.relistenTimer !== undefined) return;
+    this.relistenTimer = setTimeout(() => {
+      this.relistenTimer = undefined;
+      const server = this.rpcServer ?? this.sessionServer;
+      if (this.stopped || server === undefined || server.listening) return;
+      if (!hasConfiguredLocalAddress(this.transportConfiguration)) { this.scheduleRelisten(); return; }
+      const onError = (): void => { server.off('listening', onListening); this.scheduleRelisten(); };
+      const onListening = (): void => { server.off('error', onError); };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(this.transportConfiguration.port, this.transportConfiguration.localAddress);
+    }, 1_000);
   }
 
   public setAdditionalHandler(handler: MeshRpcHandler | undefined): void {
@@ -120,6 +139,7 @@ export class MeshNodeDaemon {
     this.peerReady = connection;
     try {
       const session = await connection;
+      if (this.stopped) { session.close(); return; }
       this.peerSession = session;
       session.onClose(() => {
         if (this.peerSession !== session) return;
@@ -145,6 +165,8 @@ export class MeshNodeDaemon {
     this.stopped = true;
     if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
+    if (this.relistenTimer !== undefined) clearTimeout(this.relistenTimer);
+    this.relistenTimer = undefined;
     this.peerSession?.close();
     this.peerSession = undefined;
     this.peerReady = undefined;

@@ -175,3 +175,28 @@ test('loopback mTLS requires both pinned certificates and the server IP SAN', as
     peerFingerprint: mismatchedIpIdentity.fingerprint,
   }), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
 });
+
+test('explicit endpoints on different private VPN networks are accepted without broadening the allowlist', () => {
+  const result = validateNetworkSettings({ localAddress: '10.22.1.7', peerAddress: '172.20.8.9', allowedPeerAddresses: ['172.20.8.9'], port: 43137 });
+  assert.equal(result.networkSettings.peerAddress, '172.20.8.9');
+  assert.equal(result.approvedAddresses.check('172.20.8.9'), true);
+  assert.equal(result.approvedAddresses.check('172.20.8.10'), false);
+  assert.throws(() => validateNetworkSettings({ localAddress: '10.22.1.7', peerAddress: '172.20.8.9', allowedPeerAddresses: ['172.20.8.10'], port: 43137 }), /explicitly present/);
+  assert.throws(() => validateNetworkSettings({ localAddress: '10.22.1.7', peerAddress: '172.20.8.9', allowedPeerAddresses: ['172.20.8.9'], port: 443 }), /TCP port/);
+});
+
+test('transport configuration rejects changed IP SANs and incorrect peer fingerprint', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'orangemesh-ip-pin-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const local = generateTestCertificate(directory, 'local', '10.20.1.2');
+  const peer = generateTestCertificate(directory, 'peer', '172.20.8.9');
+  const config = join(directory, 'transport.json');
+  const base = { localAddress: '10.20.1.2', peerAddress: '172.20.8.9', allowedPeerAddresses: ['172.20.8.9'], port: 43137, certFile: 'local.pem', keyFile: 'local.key', peerCertFile: 'peer.pem', peerFingerprint: peer.fingerprint };
+  writeFileSync(config, JSON.stringify(base));
+  assert.equal(loadProbeConfiguration(config).peerFingerprint, peer.fingerprint);
+  writeFileSync(config, JSON.stringify({ ...base, peerAddress: '172.20.8.10', allowedPeerAddresses: ['172.20.8.10'] }));
+  assert.throws(() => loadProbeConfiguration(config), /IP SAN/);
+  writeFileSync(config, JSON.stringify({ ...base, peerFingerprint: wrongPin }));
+  assert.throws(() => loadProbeConfiguration(config), /fingerprint mismatch/);
+  assert.ok(local.fingerprint);
+});

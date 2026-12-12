@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -96,6 +97,13 @@ export function loadMeshDaemonRuntime(configurationPath: string): MeshDaemonRunt
   const trustedDevices = new Map<string, TrustedDevice>();
   if (file.trustMode === 'pairwise') {
     const pairRecord = parsePairRecord(JSON.parse(readFileSync(resolveConfiguredPath(configurationPath, file.pairFile as string), 'utf8')));
+    if (pairRecord.local.deviceId !== identity.deviceId || pairRecord.local.username !== identity.username || pairRecord.local.publicKeyPem.trim() !== identity.publicKeyPem.trim() ||
+        pairRecord.local.localAddress !== transport.localAddress || pairRecord.peer.localAddress !== transport.peerAddress ||
+        pairRecord.local.port !== transport.port || pairRecord.local.transportMode !== file.transportMode ||
+        pairRecord.local.localFingerprint !== new X509Certificate(transport.localCertificate).fingerprint256 ||
+        pairRecord.peer.localFingerprint !== transport.peerFingerprint) {
+      throw new MeshProtocolError('IDENTITY_REJECTED', 'Pairing does not match the configured identity, endpoints, certificates, port, or transport mode');
+    }
     const localTrusted = trustedDeviceFromPairInvitation(pairRecord.local, Date.now(), false);
     const peerTrusted = trustedDeviceFromPairInvitation(pairRecord.peer, Date.now(), false);
     trustedDevices.set(localTrusted.deviceId, localTrusted);

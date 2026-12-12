@@ -2,6 +2,17 @@
 
 The probe exchanges one fixed JSON health response over mutual TLS. It uses explicitly configured private/local IPv4 addresses, a single peer, and manually exchanged certificates. It opens no repository and calls no model provider. Use Node 24.12+ on the Node 24 line and OpenSSL 3. Commands below use the installed `orangemesh` CLI. From a checkout, replace `orangemesh` with `npm run orangemesh --`. On Windows, use the `.cmd` commands if PowerShell blocks scripts.
 
+## Routed private/VPN networks
+
+Different private subnets are supported when an approved direct route exists.
+After pairwise onboarding, `orangemesh route check` checks configured endpoint
+IPs, IP SANs, the peer fingerprint and port, and the OS-selected route interface.
+Confirm that interface with your network administrator or VPN policy. The check
+is a snapshot; it does not guarantee TCP reachability, firewall access or
+continuous route policy. Run the authenticated probe below to verify TCP and
+mutual TLS. The diagnostic command below uses an independently initialized probe
+config; do not run it on a port already held by the daemon.
+
 ## 1. Confirm the local network path
 
 On both laptops, run `orangemesh probe interfaces`. Select a private, shared, link-local or loopback IPv4 address that the peer can route to. Confirm routed TCP reachability in both directions and use an inbound and outbound firewall policy for the chosen TCP port and exact peer addresses. The application rejects public addresses and does not bind to `0.0.0.0`; a host firewall is still recommended because the application cannot enforce all operating-system routing decisions.
